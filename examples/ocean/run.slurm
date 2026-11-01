@@ -2,9 +2,10 @@
 #SBATCH --job-name=ocean_diag
 #SBATCH --partition=compute
 #SBATCH --nodes=1
+#SBATCH --exclusive
 #SBATCH --time=02:00:00
-#SBATCH --account=bb1596
-#SBATCH --output=/work/bb1596/a270254/ClimateEval/examples/ocean/ocean_results/test_jans_branch/ocean_diag_%j.out
+#SBATCH --account=bd1083
+#SBATCH --output=ocean_diag_%j.out
 #
 # Template for running the ocean/sea-ice diagnostics on DKRZ Levante.
 # Use the `compute` partition (exclusive node): the `shared` partition's
@@ -17,13 +18,11 @@ export OMP_NUM_THREADS=4
 export OPENBLAS_NUM_THREADS=4
 export MKL_NUM_THREADS=4
 export NUMEXPR_NUM_THREADS=4
-export DASK_NUM_WORKERS=8
 
-export CLIMATEEVAL_DATA_ROOT=/work/bb1596/a270254/ClimateEval/examples/ocean/climateeval_input
-export CLIMATEEVAL_RESULTS_DIR=/work/bb1596/a270254/ClimateEval/examples/ocean/ocean_results/test_jans_branch/
+export CLIMATEEVAL_DATA_ROOT=$HOME/climateeval_input
+export CLIMATEEVAL_RESULTS_DIR=$HOME/ocean_results
 
 # Run inside the pixi environment (adjust if you use a different setup).
-cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")}"
-#cd "$(dirname "$0")"
-#pixi run python run_ocean_diagnostics.py
-python /work/bb1596/a270254/ClimateEval/examples/ocean/run_ocean_diagnostics.py
+# cd "$(dirname "$0")"
+# pixi run python run_ocean_diagnostics.py
+python examples/ocean/run_ocean_diagnostics.py

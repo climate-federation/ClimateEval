@@ -39,8 +39,9 @@ MANIFEST
 *.slurm
 *.sbatch
 *.err
-# ...but keep the committed example submission template
+# ...but keep the committed example submission templates
 !examples/ocean/run.slurm
+!examples/legoesm/run.slurm
 *.out
 
 # Installer logs
@@ -220,10 +221,12 @@ __marimo__/
 
 # pixi environments
 .pixi/*
-*pixi*
 !.pixi/config.toml
 
 # Output files
 /*.ddb
 /*.ddb.wal
 /*.html
+showcase_output/
+/output/
+legoesm_pg_evals/*

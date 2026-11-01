@@ -15,13 +15,13 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import intake_esgf
 import iris
 import yaml
-from esmvalcore.config import CFG
+from esmvalcore.config import CFG, Config
 from esmvalcore.dataset import Dataset
 from loguru import logger
 
 from climateeval._config import setup_esmvaltool_config_and_logging
 from climateeval.data._base import DataSource, DataSourceGenerator
-from climateeval.data._utils import DataSourceInformation
+from climateeval.data._utils import DataSourceInformation, facet_to_str
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterable
@@ -154,15 +154,37 @@ class ESMValToolIntakeDataSourceGenerator(DataSourceGenerator):
             f"Intake-ESGF facets\n{pformat(facets)}",
         )
 
-        for dataset in Dataset(**facets).from_files():
+        try:
+            discovered = list(Dataset(**facets).from_files())
+        except Exception:  # noqa: BLE001
+            # The ambient ESMValTool config may have been reset to package
+            # defaults (empty data sources) by a surrounding context manager.
+            # Reload the user config from ~/.config/esmvaltool/ and retry.
+            import warnings as _warnings  # noqa: PLC0415
+
+            with _warnings.catch_warnings():
+                _warnings.filterwarnings("ignore", category=UserWarning)
+                user_cfg = Config()
+            user_cfg.load_from_dirs([Path.home() / ".config" / "esmvaltool"])
+            try:
+                with CFG.context(user_cfg):
+                    discovered = list(Dataset(**facets).from_files())
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    f"Could not discover local datasets for {variable} "
+                    f"({self.__class__.__name__}): {exc}",
+                )
+                return
+
+        for dataset in discovered:
             new_esmvaltool_dataset_facets = dict(dataset.facets)
             references = self._get_references(**new_esmvaltool_dataset_facets)
             new_data_source_information = DataSourceInformation(
-                name=new_esmvaltool_dataset_facets["dataset"],
-                category=new_esmvaltool_dataset_facets["project"],
-                institute=new_esmvaltool_dataset_facets["institute"],
-                exp=new_esmvaltool_dataset_facets["exp"],
-                variant=new_esmvaltool_dataset_facets["ensemble"],
+                name=facet_to_str(new_esmvaltool_dataset_facets["dataset"]),
+                category=facet_to_str(new_esmvaltool_dataset_facets["project"]),
+                institute=facet_to_str(new_esmvaltool_dataset_facets["institute"]),
+                exp=facet_to_str(new_esmvaltool_dataset_facets["exp"]),
+                variant=facet_to_str(new_esmvaltool_dataset_facets["ensemble"]),
                 references=references,
             )
 

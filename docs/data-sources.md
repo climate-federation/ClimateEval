@@ -1,0 +1,270 @@
+# Data sources
+
+A **data source** is a class that knows how to load (and optionally download) a
+reference or model dataset in a CMOR-compliant form. In a [suite](suites.md),
+`reference_data` and `other_data` name these classes; ClimateEval loads them,
+preprocesses them the same way as the model, and compares.
+
+## Shipped data sources
+
+All live in `climateeval.data`:
+
+| Category | Classes |
+|---|---|
+| Reanalysis | `ERA5Monthly`, `ERA5Daily`, `ERA5Hourly`, `MERRA2` |
+| Radiation / clouds | `CERESEBAF`, `ESACCICloud` |
+| Precipitation | `GPCP` |
+| Surface temperature | `HadCRUT5`, `GISTEMP`, `BerkeleyEarth`, `NOAAGlobalTemp`, `HadISST` |
+| Land climate | `CRU` |
+| Climate extremes | `HadEX3` |
+| Sea-surface temperature | `ESACCISST`, `NOAAERSSTv5` |
+| Ocean | `ORAS5`, `EN4`, `WOA`, `IAP`, `ESACCIOC` |
+| AMOC | `RAPID` |
+| Sea ice | `OSI450NH`, `OSI450SH`, `NSIDCG02202SH`, `ESACCISeaIceNH`, `ESACCISeaIceSH` |
+| CMIP6 model data | `CMIP6HistoricalR1I1P1F1`, `CMIP6HistoricalAllMembers`, `CMIP6HistoricalSSP245`, `CMIP6Abrupt4xCO2R1I1P1F1`, `CMIP6PiControlR1I1P1F1`, `CMIP6HistAerR1I1P1F1`, `CMIP6AmipR1I1P1F1`, `CMIP6Amip4xCO2R1I1P1F1` |
+| CMIP6 paleoclimate (PMIP4) | `CMIP6LgmR1I1P1F1`, `CMIP6MidHoloceneR1I1P1F1`, `CMIP6Lig127kR1I1P1F1` |
+| Generic loaders | `ESMValToolIntakeDataSource`, `ESMValToolCMORizerDataSource`, `LocalCMORDataSource` |
+
+`CMIP6*` and `ESMValToolIntake*` also have *generator* variants
+(`CMIP6DataSourceGenerator`, `ESMValToolIntakeDataSourceGenerator`) that build a
+data source on demand.
+
+> Data source *generators* do not yet work with `derived: true` variables
+> ([ESMValCore#2769](https://github.com/ESMValGroup/ESMValCore/issues/2769)).
+
+### CMIP6 experiments
+
+One generator per CMIP6 experiment, all `r1i1p1f1`, all discovering every model
+that published the experiment:
+
+| Class | Experiment (activity) | Typically used for |
+|---|---|---|
+| `CMIP6HistoricalR1I1P1F1` | `historical` (CMIP) | Recent climate, 1979–2014 |
+| `CMIP6PiControlR1I1P1F1` | `piControl` (CMIP) | Internal variability, drift |
+| `CMIP6Abrupt4xCO2R1I1P1F1` | `abrupt-4xCO2` (CMIP) | Climate sensitivity, feedbacks |
+| `CMIP6HistAerR1I1P1F1` | `hist-aer` (DAMIP) | Aerosol-forced historical response |
+| `CMIP6AmipR1I1P1F1` | `amip` (CMIP) | Atmosphere-only, prescribed SSTs |
+| `CMIP6Amip4xCO2R1I1P1F1` | `amip-4xCO2` (CFMIP) | Effective radiative forcing (vs `amip`) |
+| `CMIP6LgmR1I1P1F1` | `lgm` (PMIP) | Last Glacial Maximum, 21 ka BP |
+| `CMIP6MidHoloceneR1I1P1F1` | `midHolocene` (PMIP) | Mid-Holocene, 6 ka BP |
+| `CMIP6Lig127kR1I1P1F1` | `lig127k` (PMIP) | Last Interglacial, 127 ka BP |
+
+Only the `historical` generator preselects a time range; the equilibrium and
+paleoclimate experiments have no common calendar, so they are loaded in full
+and any window is applied downstream (e.g. with the `timerange` variable
+kwarg).
+
+### CMIP6 ensembles and scenarios
+
+Most CMIP6 generators are restricted to `r1i1p1f1` and to the historical
+period. Two of them are not:
+
+- `CMIP6HistoricalAllMembers` discovers **every `r*i1p1f1` member** of every
+  model, one data source per member.
+- `CMIP6HistoricalSSP245` does the same, but concatenates `historical` and
+  `ssp245` into a single time series (a list in the `exp` facet, as in an
+  ESMValTool recipe) so the CMIP6 reference extends past 2014. Its time range
+  ends in a wildcard, so models whose scenario run stops early are kept and
+  each data source gets the time range it actually has (members without an
+  `ssp245` run simply end in 2014).
+
+Both put the member into `DataSourceInformation.variant`, so IDs stay unique
+(`CMIP6_MPI-ESM1-2-LR_historical-ssp245_r1i1p1f1`, …). Multi-member reference
+ensembles are what probabilistic scores (e.g. a per-model CRPS) need; the
+single-member generators cannot provide them.
+
+The gridded surface temperature analyses differ in what they provide, which
+matters when a suite needs an absolute field rather than an anomaly:
+
+| Data source | Variables | Coverage |
+|---|---|---|
+| `HadCRUT5` | `tas`, `tasa` | global (land + ocean) |
+| `GISTEMP` | `tasa` | global (land + ocean) |
+| `BerkeleyEarth` | `tas`, `tasa` | global (land + ocean) |
+| `NOAAGlobalTemp` | `tasa` | global (land + ocean) |
+| `CRU` | `tas`, `tasmax`, `tasmin`, `pr`, `clt` | land only |
+
+Two further records cover fields the analyses above do not provide:
+
+| Data source | Variables | Frequency | Coverage |
+|---|---|---|---|
+| `HadEX3` | `txx`, `tnn`, `rx1day`, `rx5day` | `yr` | land only (station-based, incomplete) |
+| `ESACCISeaIceNH` / `ESACCISeaIceSH` | `siconc` | `mon` | one polar grid each |
+
+`HadEX3` provides the gridded ETCCDI extremes indices (annual maximum daily
+maximum temperature, annual minimum daily minimum temperature, annual maximum
+1-day and 5-day precipitation), the observational reference for evaluating
+simulated extremes. Its CMORizer also writes monthly versions of the same
+indices; only the annual (`yr`) products are used, since formatted files are
+stored per variable name and requested frequency.
+
+`ESACCISeaIceNH` / `ESACCISeaIceSH` are the two hemispheres of one ESA CCI
+sea-ice concentration record (they share their `name`, and differ in `variant`,
+`id` and data directory), giving the Northern Hemisphere the satellite
+counterpart that `NSIDCG02202SH` provides for the South. Of the daily and
+monthly concentrations their CMORizer writes, only the monthly (`SImon`)
+product is used, for the same reason.
+
+### Daily ERA5
+
+The CDS serves ERA5 as monthly means and as hourly fields, but not as the daily
+statistics that extremes diagnostics need. `ERA5Daily` therefore downloads the
+hourly reanalysis (one CDS request per year), CMORizes it with the ESMValTool
+`native6` hourly fixes and aggregates it with ESMValCore's `daily_statistics`:
+
+| Variable | Hourly ERA5 field | Daily operator |
+|---|---|---|
+| `tas` | `2m_temperature` | mean |
+| `tasmax` | `2m_temperature` | maximum |
+| `tasmin` | `2m_temperature` | minimum |
+| `pr` | `total_precipitation` | mean of the hourly flux |
+
+Any other single-level variable in `VARIABLE_MAPPING` is aggregated with the
+daily mean; add an entry to `DAILY_SOURCE_VARIABLES` / `DAILY_OPERATORS` in
+[`_era5.py`](../src/climateeval/data/_era5.py) to derive a different daily
+statistic. Pressure level variables are not supported.
+
+Hourly ERA5 is large, so - unlike for `ERA5Monthly` and `ERA5Hourly` - the
+variable's `timerange` must be set explicitly (e.g. `timerange: 1990/2014`); it
+defines the years that are requested from the CDS.
+
+The `native6` fixes convert the accumulated ERA5 fields to fluxes and shift
+their time stamps back by 30 minutes (to the middle of the accumulation
+interval), so the daily mean of `pr` is the daily accumulation divided by the
+length of the day, in kg m-2 s-1. The last day of the requested timerange
+misses the step contributed by the following year and is aggregated from 23
+instead of 24 hourly steps; request one additional year if that endpoint
+matters.
+
+## Where references come from
+
+- **Staged CMORized references.** Most references are read from a directory you
+  point ClimateEval at via the `data_root_dir` diagnostic kwarg. On DKRZ Levante
+  they are CMORized in the shared ESMValTool OBS pool; the ocean example's
+  [`stage_obs_refs.sh`](../examples/ocean/stage_obs_refs.sh) symlinks them into
+  a directory of your choice.
+- **On-the-fly download.** With `download_missing_data=True`, missing references
+  are fetched (ERA5 and other CDS data via `cdsapi`, ESGF data via
+  `intake-esgf`). `cdsapi` needs a `~/.cdsapirc` with your CDS API key.
+- **Direct paths.** A few sources read raw files directly (see the environment
+  variables below).
+- **Your own CMOR-compliant files.** `LocalCMORDataSource` serves a directory
+  you staged yourself (see below).
+
+## Locally staged CMOR data
+
+`LocalCMORDataSource` serves a directory of CMOR-compliant NetCDF files through
+the same loader that reads the model being benchmarked
+([`load_cmor_dir`](../src/climateeval/_loader.py)), so it accepts a single file,
+a flat directory, or a CMOR DRS tree (preferred grid and latest version per
+variable). Nothing is downloaded. Two things this makes possible:
+
+- **Perfect-model tests.** A held-out ESM run acts as the *reference* of a
+  suite, so a model is scored against another model instead of against
+  observations.
+- **Locally staged observations.** A reference ClimateEval cannot download (or
+  that must be pinned to a specific local version) can be pointed at directly.
+
+Suites instantiate data sources without arguments, so the path and provenance
+have to live on the class. `LocalCMORDataSource.for_directory()` builds such a
+class; assign it to a module-level name to reference it from a suite YAML:
+
+```python
+# mypackage/references.py
+from climateeval.data import LocalCMORDataSource
+
+HeldOutESM = LocalCMORDataSource.for_directory(
+    "/data/held_out_esm/cmor/Amon",
+    name="HeldOutESM",
+    category="model",          # feeds DataSourceInformation
+    institute="MPI-M",
+    exp="historical",
+    variant="r1i1p1f1",
+    preferred_grid="gn",       # for DRS trees
+)
+```
+
+```yaml
+variables:
+  - id: tas
+    var_name: tas
+    frequency: mon
+    reference_data: mypackage.references.HeldOutESM
+```
+
+The same class can be passed programmatically as the `reference` of a
+`SimpleDiagnosticInputData`. For a one-off run without writing any Python, point
+the shipped `climateeval.data.LocalCMORDataSource` at a directory with the
+`CLIMATEEVAL_LOCAL_CMOR_DIR` environment variable (the default provenance
+`model_LocalCMOR` is then recorded). The constructor takes the same settings
+(`LocalCMORDataSource(path, information=..., preferred_grid=...)`) when a data
+source *instance* is what is needed.
+
+The variable's `timerange` is honoured: files whose CMOR date token does not
+overlap it are skipped, and the exact range is extracted during preprocessing.
+
+### ERA5 variables
+
+`ERA5Monthly` and `ERA5Hourly` can download the variables listed in
+`VARIABLE_MAPPING` in [`_era5.py`](../src/climateeval/data/_era5.py):
+
+| Request | Variables |
+|---|---|
+| Single levels | `clivi`, `clt`, `evspsbl`, `lwp`, `pr`, `prw`, `ps`, `rlut`, `rlutcs`, `tas`, `ts` |
+| Pressure levels | `hus`, `ta`, `ua`, `va`, `zg` |
+
+The raw CDS fields are CMORized by the ESMValTool `native6` ERA5 fixes, which
+also handle unit conversions — e.g. ERA5 serves `geopotential` in m2 s-2, which
+is divided by the standard gravity to give the geopotential height `zg` in m.
+Note that `ts` is the ERA5 skin temperature, which is *not* the same field as
+the near-surface air temperature `tas`.
+
+## Provenance: `DataSourceInformation`
+
+Every dataset — the model being benchmarked and each reference — is recorded in
+the output with a `DataSourceInformation`:
+
+```python
+from climateeval.data import DataSourceInformation
+
+info = DataSourceInformation(
+    name="MPI-ESM1-2-LR",
+    category="CMIP6",
+    institute="MPI-M",     # optional
+    exp="historical",      # optional
+    variant="r1i1p1f1",    # optional
+    references=("https://…",),  # optional
+)
+```
+
+An `id` is generated automatically from the non-empty `category`, `name`, `exp`
+and `variant` (joined with underscores), e.g. `CMIP6_MPI-ESM1-2-LR_historical_r1i1p1f1`.
+These fields populate the `data_sources` table (see [Output schema](output-schema.md)).
+
+## Environment variables
+
+Read by the library:
+
+| Variable | Used by | Purpose |
+|---|---|---|
+| `CLIMATEEVAL_VARIABLES_FILE` | `_variable.py` | Override the packaged `variables.yml`. |
+| `CLIMATEEVAL_COORDINATES_FILE` | `_variable.py` | Override the packaged `coordinates.yml`. |
+| `CLIMATEEVAL_ORAS5_RAW_DIR` | `climateeval.data.ORAS5` | Directory of raw ORAS5 NEMO files. |
+| `CLIMATEEVAL_ORAS5_GRID_DIR` | `climateeval.data.ORAS5` | Directory of ORAS5 grid files. |
+| `CLIMATEEVAL_RAPID_FILE` | `climateeval.data.RAPID` | Path to the CMORized RAPID `amoc` file. |
+| `CLIMATEEVAL_RAPID_MSFTMZ_FILE` | `climateeval.data.RAPID` | Path to the CMORized RAPID `msftmz` (overturning streamfunction) file. |
+| `CLIMATEEVAL_RAPID_HFBASIN_FILE` | `climateeval.data.RAPID` | Path to the CMORized RAPID `hfbasin` (heat transport) file. |
+| `CLIMATEEVAL_LOCAL_CMOR_DIR` | `climateeval.data.LocalCMORDataSource` | Directory (or file, or DRS tree) of locally staged CMOR-compliant data. |
+
+Conventions used by the example scripts (not the library itself):
+`CLIMATEEVAL_DATA_ROOT` (feeds `data_root_dir`) and `CLIMATEEVAL_RESULTS_DIR`
+(output directory). See the [ocean example](../examples/ocean/README.md) for the
+Levante defaults.
+
+## Adding a custom data source
+
+Subclass `climateeval.data.DataSource` (or `ComplexDataSource`) and implement
+the loading/downloading hooks, following an existing implementation in
+[`src/climateeval/data/`](../src/climateeval/data/) (e.g. `_gpcp.py`,
+`_era5.py`) as a template. Then reference it by its fully-qualified class path in
+a suite's `reference_data` / `other_data`.

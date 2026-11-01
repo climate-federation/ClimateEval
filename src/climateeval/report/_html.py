@@ -3,22 +3,45 @@
 from __future__ import annotations
 
 import html as html_module
+import json
 import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
+from plotly.colors import sample_colorscale
 
 from climateeval.report._db import detect_diag_type, read_database
-from climateeval.report._figures import _DIAG_ICONS, _DIAG_LABELS, _FIGURE_BUILDERS
+from climateeval.report._figures import (
+    _CATEGORY_ORDER,
+    _DIAG_LABELS,
+    _FIGURE_BUILDERS,
+    _diag_category,
+    _diag_display_label,
+)
+from climateeval.report._common import _var_label
 from climateeval.report._leaderboard import (
+    UNRANKED_NOTE,
+    METRIC_INFO,
+    SCORE_INFO,
     _render_detail_table,
     _render_summary_table,
     build_leaderboard_data,
     build_scoreboard_figure,
+    dataset_roles,
+    detail_header,
+    info_icon,
+    render_compare_line,
+    role_badge,
 )
-from climateeval.report._style import _CSS, _JS
+from climateeval.report._style import (
+    _CSS,
+    _JS,
+    _bias_colorscale_for,
+    _colorscale_for,
+    _tier_accent,
+)
 
 if TYPE_CHECKING:
     import plotly.graph_objects as go
@@ -28,9 +51,281 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 
 
+def _render_app_header(
+    model_name: str,
+    user_name: str,
+    developer: str,
+    run_info: dict[str, str] | None,
+    now: str,
+) -> str:
+    """Render the page header: title plus one chip per piece of run metadata."""
+
+    def _chip(label: str, value: str) -> str:
+        return (
+            f"<span class='header-chip'><span>{html_module.escape(label)}</span> "
+            f"<strong>{html_module.escape(value)}</strong></span>"
+        )
+
+    chips = ""
+    if model_name:
+        chips += _chip("Model", model_name)
+    if user_name:
+        chips += _chip("User", user_name)
+    for key, value in (run_info or {}).items():
+        if value:
+            chips += _chip(key, str(value))
+    if developer:
+        chips += _chip("Tool", developer)
+    chips += _chip("Generated", now)
+    return (
+        '<header class="app-header">'
+        '<div class="header-title">'
+        "<h1>ClimateEval<span>Benchmark report</span></h1>"
+        f'<div class="header-meta">{chips}</div>'
+        "</div>"
+        f"{_THEME_SWITCH}"
+        "</header>"
+    )
+
+
+_THEME_ICONS = {
+    "auto": (
+        '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" '
+        'aria-hidden="true"><circle cx="8" cy="8" r="6"/>'
+        '<path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor" stroke="none"/></svg>'
+    ),
+    "light": (
+        '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" '
+        'stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/>'
+        '<path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3'
+        'M11.3 11.3l1.3 1.3M3.4 12.6l1.3-1.3M11.3 4.7l1.3-1.3"/></svg>'
+    ),
+    "dark": (
+        '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" '
+        'stroke-linejoin="round" aria-hidden="true">'
+        '<path d="M13.5 10.2A6 6 0 0 1 5.8 2.5a6 6 0 1 0 7.7 7.7z"/></svg>'
+    ),
+}
+_THEME_SWITCH = (
+    '<div class="theme-switch" role="group" aria-label="Colour theme">'
+    + "".join(
+        f'<button type="button" data-theme-pref="{pref}" aria-pressed="false" '
+        f'onclick="setTheme(\'{pref}\')" title="{title}">'
+        f"{_THEME_ICONS[pref]}<span>{label}</span></button>"
+        for pref, label, title in (
+            ("auto", "Auto", "Follow the system setting"),
+            ("light", "Light", "Light theme"),
+            ("dark", "Dark", "Dark theme"),
+        )
+    )
+    + "</div>"
+)
+
+# Applies the stored theme before the first paint so a dark page never
+# flashes light; the full logic lives in _JS (setTheme).
+_THEME_BOOT = (
+    "<script>(function(){try{var t=localStorage.getItem('climateeval-theme');"
+    "if(t==='light'||t==='dark'){document.documentElement.setAttribute('data-theme',t);}}"
+    "catch(e){}})();</script>"
+)
+
+
+_LEADERBOARD_ICON = (
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" '
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<path d="M2 13.5h12"/><rect x="2.75" y="7.5" width="2.5" height="6" rx=".5"/>'
+    '<rect x="6.75" y="2.5" width="2.5" height="11" rx=".5"/>'
+    '<rect x="10.75" y="5.5" width="2.5" height="8" rx=".5"/></svg>'
+)
+
+
+def _render_sidebar(tiers: list[tuple[str, str]]) -> str:
+    """Render the sidebar navigation: leaderboard, then one entry per tier."""
+    items = (
+        "<div class='sidebar-section-label'>Overview</div>"
+        "<button type='button' class='sidebar-item active' data-section='leaderboard' "
+        "aria-current='page' onclick='sidebarNav(\"leaderboard\")'>"
+        f"<span class='sidebar-icon'>{_LEADERBOARD_ICON}</span>"
+        "<span class='sidebar-item-text'>Leaderboard</span>"
+        "</button>"
+        "<div class='sidebar-divider'></div>"
+        "<div class='sidebar-section-label'>Tiers</div>"
+    )
+    for tier_id, label in tiers:
+        accent, badge = _tier_accent(label)
+        items += (
+            f"<button type='button' class='sidebar-item' data-section='{tier_id}' "
+            f"onclick='sidebarNav(\"{tier_id}\")'>"
+            f"<span class='tier-badge' style='{accent}'>{badge}</span>"
+            f"<span class='sidebar-item-text'>{html_module.escape(label)}</span>"
+            f"</button>"
+        )
+    return items
+
+
+def _render_leaderboard_cards(
+    scoreboard_html: str,
+    summary_html: str,
+    detail_html: str,
+    roles: dict[str, dict[str, str]] | None = None,
+    model_name: str = "",
+) -> str:
+    """Lay out the leaderboard panel: comparison line, scoreboard, ranking, table."""
+    legend = (
+        "<div class='lb-legend'><span>worse than median</span>"
+        "<span class='lb-legend-scale' aria-hidden='true'></span>"
+        "<span>better than median</span></div>"
+    )
+    relative_label, relative_text = SCORE_INFO["relative"]
+    overall_label, overall_text = SCORE_INFO["overall"]
+    metric_line = " &middot; ".join(
+        f"{label}{info_icon(text)}" for label, text in METRIC_INFO.values()
+    )
+    return (
+        "<h2 class='section-heading'>Leaderboard</h2>"
+        "<p class='section-subheading'>Every dataset is scored against the same "
+        "reference per variable; the benchmarked model is highlighted. Metrics: "
+        f"{metric_line}.</p>"
+        f"{render_compare_line(roles, model_name)}"
+        "<div class='lb-section'>"
+        "<div class='lb-card'>"
+        f"<div class='lb-card-title'>Performance scoreboard{info_icon(relative_text)}</div>"
+        f"<p class='lb-card-sub'>{relative_label} per variable, weighted EMD. "
+        "Rows are sorted best first; the benchmarked model is in bold.</p>"
+        f"{scoreboard_html}{legend}"
+        "</div>"
+        "<div class='lb-card'>"
+        f"<div class='lb-card-title'>Overall ranking{info_icon(overall_text)}</div>"
+        f"<p class='lb-card-sub'>{overall_label} over all diagnostics and variables, "
+        "100 % is the best possible.</p>"
+        f"{summary_html}"
+        "</div>"
+        "<div class='detail-section'>"
+        f"<details><summary>Full metrics table</summary>{detail_html}</details>"
+        "</div>"
+        "</div>"
+    )
+
+
+def _render_toolbar(
+    tier_id: str,
+    db_path: Path,
+    diag_buttons: list[tuple[str, str]],
+    diag_types: dict[str, str] | None = None,
+) -> str:
+    """Render a tier's toolbar: diagnostic filter tabs, search box, database name.
+
+    The tabs follow the plot-type category order of the panel below, with a
+    thin separator between categories, and scroll sideways instead of
+    wrapping when a tier has many diagnostics.
+    """
+    labels = dict(diag_buttons)
+    filter_btns = (
+        f"<button type='button' class='diag-filter-btn active' data-diag='all' "
+        f"aria-pressed='true' onclick='filterDiag(\"{tier_id}\",\"all\")'>All</button>"
+    )
+    for i, (category, names) in enumerate(
+        _grouped_diag_sections(list(labels), diag_types or {})
+    ):
+        if i:
+            filter_btns += (
+                "<span class='diag-filter-sep' aria-hidden='true' "
+                f"title='{html_module.escape(category or '')}'></span>"
+            )
+        for dname in names:
+            filter_btns += (
+                f"<button type='button' class='diag-filter-btn' data-diag='{dname}' "
+                f"aria-pressed='false' onclick='filterDiag(\"{tier_id}\",\"{dname}\")'>"
+                f"{html_module.escape(labels[dname])}</button>"
+            )
+    search_svg = (
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+        'aria-hidden="true">'
+        '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>'
+        "</svg>"
+    )
+    return (
+        f"<div class='content-toolbar' id='toolbar-{tier_id}' style='display:none' "
+        f"role='toolbar' aria-label='Diagnostic filter'>"
+        f"<div class='diag-filter-btns'>{filter_btns}</div>"
+        f"<div class='search-wrap'>{search_svg}"
+        f"<input class='search-input' type='search' placeholder='Search variables' "
+        f"aria-label='Search variables' oninput='searchPlots(this.value)'></div>"
+        f"<div class='toolbar-sep'></div>"
+        f"<span class='toolbar-db' title='{html_module.escape(str(db_path))}'>"
+        f"{html_module.escape(db_path.name)}</span>"
+        f"</div>"
+    )
+
+
+def _render_var_nav(scope_id: str, buttons_html: str, n_vars: int) -> str:
+    """Wrap the variable buttons.
+
+    The nav sticks to the top while a tall figure scrolls. With many
+    variables it starts collapsed to two rows behind a "Show all" button.
+    """
+    many = n_vars > _VAR_NAV_COLLAPSE_ABOVE
+    more = (
+        f"<button type='button' class='var-nav-more' aria-expanded='false' "
+        f"onclick='toggleVarNav(this)'>Show all {n_vars}</button>"
+        if many
+        else ""
+    )
+    return (
+        f"<div class='var-nav-wrap'>"
+        f"<div class='var-nav{' many' if many else ''}' role='group' aria-label='Variables'>"
+        f"{buttons_html}</div>{more}</div>"
+    )
+
+
+# Variable navs with more buttons than this start collapsed to two rows.
+_VAR_NAV_COLLAPSE_ABOVE = 14
+
+
+def _section_header(label: str, dtype: str) -> str:
+    """Diagnostic card header: title plus a small plot-type chip."""
+    chip = _DIAG_LABELS.get(dtype, dtype)
+    chip_html = (
+        f"<span class='diag-type-chip'>{html_module.escape(chip)}</span>"
+        if chip and chip != label
+        else ""
+    )
+    return (
+        "<div class='diag-section-header'>"
+        f"<span class='diag-section-title'>{html_module.escape(label)}</span>"
+        f"{chip_html}</div>"
+    )
+
+
+def _css_gradient(colorscale: str) -> str:
+    """Convert a Plotly colorscale name into a CSS linear-gradient."""
+    colors = sample_colorscale(colorscale, [0.0, 0.25, 0.5, 0.75, 1.0])
+    return f"linear-gradient(to right, {', '.join(colors)})"
+
+
 def _stem_to_label(stem: str) -> str:
     s = re.sub(r"([a-zA-Z])(\d)", r"\1 \2", stem)
     return s.replace("_", " ").replace("-", " ").title()
+
+
+def _var_title(vid: str, long_name: str, units: str) -> tuple[str, str]:
+    """Return (tooltip text, title-bar inner HTML) for a variable.
+
+    Pills keep the compact short name; the long name goes into the pill
+    tooltip and the plot title bar (with the short name as a small chip).
+    """
+    has_long_name = bool(long_name) and long_name != vid
+    tooltip = long_name if has_long_name else vid
+    if units:
+        tooltip += f" [{units}]"
+    title_html = html_module.escape(long_name if has_long_name else vid)
+    if has_long_name:
+        title_html += f" <span class='var-id-chip'>{html_module.escape(vid)}</span>"
+    if units:
+        title_html += (
+            f" <span class='plot-title-units'>[{html_module.escape(units)}]</span>"
+        )
+    return tooltip, title_html
 
 
 def _plotly_js_tag(offline: bool) -> str:
@@ -196,9 +491,21 @@ def render_diagnostic_section(
                 terms.append(str(row.get("standard_name", pd.Series([""])).values[0]))
         return " ".join(terms).lower()
 
+    def _title_parts(v: str) -> tuple[str, str]:
+        long_name, units = (
+            _var_label(v, variables_df)
+            if variables_df is not None and not variables_df.empty
+            else (v, "")
+        )
+        return _var_title(v, long_name, units)
+
+    title_parts = {v: _title_parts(v) for v in var_cols}
+
     var_buttons = "".join(
-        f"<button class='var-pill {'active' if v == first_var else ''}' "
-        f"data-var='{html_module.escape(v)}' title='{html_module.escape(v)}' "
+        f"<button type='button' class='var-pill {'active' if v == first_var else ''}' "
+        f"data-var='{html_module.escape(v)}' "
+        f"aria-pressed='{'true' if v == first_var else 'false'}' "
+        f"title='{html_module.escape(title_parts[v][0])}' "
         f'onclick=\'showVarPanel("{scope_id}", "{v}")\'>'
         f"{html_module.escape(_btn_label(v))}</button>"
         for v in var_cols
@@ -209,21 +516,55 @@ def render_diagnostic_section(
         if data_df is not None and not data_df.empty
         else "Unknown"
     )
-    if _diag_type in ("Map", "ZonalProfile"):
-        legend_note = (
-            "<div class='legend-note'>"
-            "<span><span class='ln-ref-swatch'></span>Reference (left column)</span>"
-            "<span><span class='ln-bias-swatch'></span>Bias = model − reference (right column, RdBu r)</span>"
-            "</div>"
-        )
+    is_2d = _diag_type in ("Map", "ZonalProfile")
+    if is_2d:
+        # Rendered per variable panel: swatches mirror each plot's colormaps.
+        legend_note = ""
     else:
+        # Mirror _get_line_properties(): model = coloured solid,
+        # reference = black solid, other = gray dashed.
         legend_note = (
             "<div class='legend-note'>"
-            "<span><span class='ln-solid'></span>Model</span>"
-            "<span><span class='ln-dash'></span>Reference</span>"
-            "<span><span class='ln-dot'></span>Other</span>"
+            "<span><span class='ln-model'></span>Benchmarked model: solid, thick</span>"
+            "<span><span class='ln-refline'></span>Reference: solid, dark</span>"
+            "<span><span class='ln-other'></span>Compared models: thin, own colour and dash</span>"
             "</div>"
         )
+
+    def _map_legend_note(var_id: str) -> str:
+        data_grad = _css_gradient(_colorscale_for(var_id))
+        bias_grad = _css_gradient(_bias_colorscale_for(var_id))
+        # Maps put the model first; zonal profiles still draw reference then
+        # bias, so they get their own wording rather than the map's.
+        columns: tuple[tuple[str, str, str], ...]
+        if _diag_type == "Map":
+            columns = (
+                (data_grad, "ln-data-swatch", "Model (left column)"),
+                (
+                    data_grad,
+                    "ln-data-swatch",
+                    "Observations, named per panel (middle column)",
+                ),
+                (
+                    bias_grad,
+                    "ln-bias-swatch",
+                    "Bias = model − observations (right column)",
+                ),
+            )
+        else:
+            columns = (
+                (data_grad, "ln-data-swatch", "Observations (left column)"),
+                (
+                    bias_grad,
+                    "ln-bias-swatch",
+                    "Bias = model − observations (right column)",
+                ),
+            )
+        spans = "".join(
+            f"<span><span class='{cls}' style='background:{grad}'></span>{text}</span>"
+            for grad, cls, text in columns
+        )
+        return f"<div class='legend-note'>{spans}</div>"
 
     plot_panels = ""
     for var_id, fig in figures.items():
@@ -233,7 +574,7 @@ def render_diagnostic_section(
         height = fig.layout.height or 440
         active_cls = "active" if var_id == first_var else ""
         search_key = html_module.escape(_search_terms(var_id))
-        btn_label = html_module.escape(_btn_label(var_id))
+        title_html = title_parts[var_id][1]
 
         detail_html = _build_detail_html(
             var_id,
@@ -246,19 +587,24 @@ def render_diagnostic_section(
         if detail_html:
             detail_block = (
                 f"<div class='plot-detail-footer'>"
-                f"<button class='detail-toggle-btn' onclick='toggleDetail(\"{detail_id}\")'>"
-                f"<span class='detail-icon'>i</span> Dataset Info &amp; References"
+                f"<button type='button' class='detail-toggle-btn' "
+                f"aria-expanded='false' aria-controls='{detail_id}' "
+                f"onclick='toggleDetail(\"{detail_id}\", this)'>"
+                f"<span class='detail-icon' aria-hidden='true'>i</span>"
+                f"Dataset info &amp; references"
                 f"</button>"
                 f"<div class='plot-detail-box' id='{detail_id}'>{detail_html}</div>"
                 f"</div>"
             )
 
+        panel_legend = _map_legend_note(var_id) if is_2d else ""
         plot_panels += (
             f"<div class='plot-panel {active_cls}' id='{panel_id}' "
             f"data-graph='{graph_id}' data-search='{search_key}'>"
             f"<div class='plot-title-bar'>"
-            f"<span class='plot-title-text'>{btn_label}</span>"
+            f"<span class='plot-title-text'>{title_html}</span>"
             f"</div>"
+            f"{panel_legend}"
             f"<div id='{graph_id}' style='height:{height}px;width:100%;'></div>"
             f"<script type='application/json' id='figdata-{graph_id}'>{fig.to_json()}</script>"
             f"{detail_block}"
@@ -267,7 +613,7 @@ def render_diagnostic_section(
 
     return (
         f"<div id='diag-{scope_id}' class='diag-content'>"
-        f"<div class='var-nav'>{var_buttons}</div>"
+        f"{_render_var_nav(scope_id, var_buttons, len(var_cols))}"
         f"{legend_note}"
         f"{plot_panels}"
         f"</div>"
@@ -277,23 +623,22 @@ def render_diagnostic_section(
 def render_leaderboard_section(
     all_metrics: dict[str, dict[str, pd.DataFrame]],
     table_suffix: str = "",
+    roles: dict[str, dict[str, str]] | None = None,
+    model_name: str = "",
 ) -> str:
     """Render the leaderboard HTML section including scoreboard figure."""
-    summary_df, detail_df = build_leaderboard_data(all_metrics)
+    summary_df, detail_df = build_leaderboard_data(all_metrics, roles)
     if summary_df.empty:
-        return "<p class='empty-note'>No metrics data found.</p>"
-    summary_html = _render_summary_table(summary_df, f"lb-summary{table_suffix}")
-    detail_html = _render_detail_table(detail_df, f"lb-detail{table_suffix}")
-    metric_note = (
-        "<div class='metric-note'>"
-        "Overall Score = normalized average of weighted RMSE, Pearson r, and Earth Mover's Distance "
-        "across all diagnostics and variables. 100% = best possible."
-        "</div>"
-    )
+        return (
+            "<h2 class='section-heading'>Leaderboard</h2>"
+            "<p class='empty-note'>No metrics data found.</p>"
+        )
+    summary_html = _render_summary_table(summary_df, f"lb-summary{table_suffix}", roles)
+    detail_html = _render_detail_table(detail_df, f"lb-detail{table_suffix}", roles)
 
     # Build scoreboard heatmap (uses same figdata- convention as diagnostic plots)
     scoreboard_html = ""
-    scoreboard_fig = build_scoreboard_figure(all_metrics)
+    scoreboard_fig = build_scoreboard_figure(all_metrics, roles=roles)
     if scoreboard_fig is not None:
         sb_graph_id = f"scoreboard-graph{table_suffix}"
         sb_fig_json = scoreboard_fig.to_json()
@@ -303,24 +648,24 @@ def render_leaderboard_section(
             f"<script type='application/json' id='figdata-{sb_graph_id}'>{sb_fig_json}</script>"
             f"<script>"
             f"(function(){{"
+            f"function draw(){{"
             f"var el=document.getElementById('{sb_graph_id}');"
             f"var fd=JSON.parse(document.getElementById('figdata-{sb_graph_id}').textContent);"
             f"fd.layout.autosize=true;"
-            f"Plotly.newPlot(el,fd.data,fd.layout,{{responsive:true,displayModeBar:false}});"
+            f"_plotThemed(el,fd.data,fd.layout,{{responsive:true,displayModeBar:false}});"
+            f"}}"
+            # Plotly.js and the page script are loaded at the end of the body;
+            # draw once they are there.
+            f"if(typeof Plotly==='undefined'||typeof _plotThemed==='undefined')"
+            f"{{window.addEventListener('load',draw);}}"
+            f"else{{draw();}}"
             f"}})();"
             f"</script>"
             f"</div>"
         )
 
-    return (
-        f"<div class='lb-section'>"
-        f"{metric_note}"
-        f"{scoreboard_html}"
-        f"{summary_html}"
-        f"<div class='detail-section'>"
-        f"<details><summary>Full metrics table</summary>{detail_html}</details>"
-        f"</div>"
-        f"</div>"
+    return _render_leaderboard_cards(
+        scoreboard_html, summary_html, detail_html, roles, model_name
     )
 
 
@@ -380,6 +725,46 @@ def _build_figures_for_tier(
     return diag_sections, tier_metrics, diag_types
 
 
+def _grouped_diag_sections(
+    diag_names: list[str],
+    diag_types: dict[str, str],
+) -> list[tuple[str | None, list[str]]]:
+    """Group diagnostics by plot-type category in a fixed order.
+
+    Returns ``[(category_label_or_None, [diag_name, ...]), ...]``. The label is
+    ``None`` when only one category is present, so no header gets rendered.
+    """
+    buckets: dict[str, list[str]] = {cat: [] for cat in _CATEGORY_ORDER}
+    for dname in diag_names:
+        buckets[_diag_category(diag_types.get(dname, ""))].append(dname)
+    groups = [(cat, buckets[cat]) for cat in _CATEGORY_ORDER if buckets[cat]]
+    show = len(groups) >= 2
+    return [(cat if show else None, names) for cat, names in groups]
+
+
+def _wrap_sections_by_category(
+    section_html_by_diag: dict[str, str],
+    diag_types: dict[str, str],
+) -> str:
+    """Concatenate per-diagnostic section HTML grouped into category wrappers.
+
+    Diagnostics are reordered into plot-type category groups; each group is a
+    ``.diag-category`` wrapper with an optional ``.diag-category-header``.
+    """
+    out = ""
+    for category, names in _grouped_diag_sections(
+        list(section_html_by_diag), diag_types
+    ):
+        header = (
+            f"<div class='diag-category-header'>{html_module.escape(category)}</div>"
+            if category
+            else ""
+        )
+        inner = "".join(section_html_by_diag[name] for name in names)
+        out += f"<div class='diag-category'>{header}{inner}</div>"
+    return out
+
+
 def _render_tier_panel(
     tier_id: str,
     db_path: Path,
@@ -391,64 +776,28 @@ def _render_tier_panel(
     diag_types = diag_types or {}
 
     def _label(dname: str) -> str:
-        # First try direct name, then fall back to detected type
-        return _DIAG_LABELS.get(dname) or _DIAG_LABELS.get(
-            diag_types.get(dname, ""),
-            dname,
-        )
+        return _diag_display_label(dname, diag_types.get(dname, ""))
 
-    def _icon(dname: str) -> str:
-        return _DIAG_ICONS.get(dname) or _DIAG_ICONS.get(diag_types.get(dname, ""), "")
-
-    # Toolbar: All + per-diagnostic filter buttons + search
-    filter_btns = (
-        f"<button class='diag-filter-btn active' data-diag='all' "
-        f'onclick=\'filterDiag("{tier_id}","all")\'>All</button>'
-    )
-    for dname in diag_names:
-        label = _label(dname)
-        icon = _icon(dname)
-        filter_btns += (
-            f"<button class='diag-filter-btn' data-diag='{dname}' "
-            f'onclick=\'filterDiag("{tier_id}","{dname}")\'>'
-            f"{icon} {label}</button>"
-        )
-
-    search_svg = (
-        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">'
-        '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>'
-        "</svg>"
-    )
-    toolbar_html = (
-        f"<div class='content-toolbar' id='toolbar-{tier_id}' style='display:none'>"
-        f"<div class='diag-filter-btns'>{filter_btns}</div>"
-        f"<div class='toolbar-sep'></div>"
-        f"<div class='search-wrap'>"
-        f"{search_svg}"
-        f"<input class='search-input' type='text' placeholder='Search plots…' "
-        f"oninput='searchPlots(this.value)'>"
-        f"</div>"
-        f"</div>"
+    toolbar_html = _render_toolbar(
+        tier_id,
+        db_path,
+        [(dname, _label(dname)) for dname in diag_names],
+        diag_types,
     )
 
-    # Panel: stacked diagnostic sections
-    sections_html = ""
+    # Panel: diagnostic sections grouped by plot-type category
+    section_html_by_diag: dict[str, str] = {}
     for dname, (content, _) in diag_sections.items():
-        label = _label(dname)
-        icon = _icon(dname)
-        sections_html += (
+        section_html_by_diag[dname] = (
             f"<div class='diag-section' data-diag='{dname}' id='diag-sec-{tier_id}-{dname}'>"
-            f"<div class='diag-section-header'>"
-            f"<span class='diag-section-icon'>{icon}</span>"
-            f"<span class='diag-section-title'>{label}</span>"
-            f"</div>"
+            f"{_section_header(_label(dname), diag_types.get(dname, ''))}"
             f"{content}"
             f"</div>"
         )
+    sections_html = _wrap_sections_by_category(section_html_by_diag, diag_types)
 
     panel_html = (
         f"<div class='content-panel' id='panel-{tier_id}' data-type='tier'>"
-        f"<p class='db-source'>{html_module.escape(str(db_path))}</p>"
         f"{sections_html}"
         f"<div class='search-no-results'>No plots match your search.</div>"
         f"</div>"
@@ -464,8 +813,13 @@ def generate_portable_html(
     model_name: str = "",
     user_name: str = "",
     developer: str = "",
+    run_info: dict[str, str] | None = None,
 ) -> str:
-    """Read one or more databases and produce a self-contained HTML string."""
+    """Read one or more databases and produce a self-contained HTML string.
+
+    ``run_info`` is extra run metadata (e.g. model data path, time range)
+    rendered as chips in the page header.
+    """
     from climateeval.report._figures import _coastlines
 
     _coastlines()
@@ -481,12 +835,14 @@ def generate_portable_html(
         ]
     ] = []
     all_metrics: dict[str, dict[str, pd.DataFrame]] = {}
+    all_db_data: list[dict[str, dict[str, pd.DataFrame]]] = []
 
     for tier_idx, db_path in enumerate(db_paths):
         label = _stem_to_label(db_path.stem)
         db_data = read_database(db_path)
         if not db_data:
             continue
+        all_db_data.append(db_data)
 
         tier_id = f"tier{tier_idx}"
         diag_sections, tier_metrics, diag_types = _build_figures_for_tier(
@@ -503,29 +859,15 @@ def generate_portable_html(
     now = datetime.now(tz=UTC).strftime("%Y-%m-%d %H:%M UTC")
 
     # ── Sidebar ──
-    sidebar_items = (
-        "<div class='sidebar-section-label'>Overview</div>"
-        "<div class='sidebar-item active' data-section='leaderboard' "
-        "onclick='sidebarNav(\"leaderboard\")'>"
-        "<span class='sidebar-icon'>🏆</span>Leaderboard"
-        "</div>"
-        "<div class='sidebar-divider'></div>"
-        "<div class='sidebar-section-label'>Tiers</div>"
-    )
-    for tier_id, label, *_ in tiers:
-        sidebar_items += (
-            f"<div class='sidebar-item' data-section='{tier_id}' "
-            f"onclick='sidebarNav(\"{tier_id}\")'>"
-            f"<span class='sidebar-icon'>📂</span>"
-            f"{html_module.escape(label)}"
-            f"</div>"
-        )
+    sidebar_items = _render_sidebar([(tier_id, label) for tier_id, label, *_ in tiers])
 
     # ── Leaderboard panel ──
+    roles = dataset_roles(all_db_data)
     lb_panel = (
         "<div class='content-panel active' id='panel-leaderboard'>"
-        "<h2 class='section-heading'>Performance Leaderboard</h2>"
-        + render_leaderboard_section(all_metrics, table_suffix="-main")
+        + render_leaderboard_section(
+            all_metrics, table_suffix="-main", roles=roles, model_name=model_name
+        )
         + "</div>"
     )
 
@@ -543,43 +885,21 @@ def generate_portable_html(
         all_toolbars += toolbar_html
         all_panels += panel_html
 
-    # ── Header chips ──
-    chips = ""
-    if model_name:
-        chips += f"<span class='header-chip'><span>Model</span> <strong>{html_module.escape(model_name)}</strong></span>"
-    if user_name:
-        chips += f"<span class='header-chip'><span>User</span> <strong>{html_module.escape(user_name)}</strong></span>"
-    developer_str = developer or "diffESM Benchmarking"
-    chips += f"<span class='header-chip'><span>Tool</span> <strong>{html_module.escape(developer_str)}</strong></span>"
-    chips += f"<span class='header-chip'><span>Generated</span> <strong>{now}</strong></span>"
-
-    logo_svg = (
-        '<svg width="26" height="26" viewBox="0 0 26 26" fill="none" '
-        'xmlns="http://www.w3.org/2000/svg">'
-        '<circle cx="13" cy="13" r="11" stroke="#60a5fa" stroke-width="1.5" fill="none"/>'
-        '<path d="M2 13 Q7 7 13 13 Q19 19 24 13" stroke="#60a5fa" stroke-width="1.5" fill="none"/>'
-        '<path d="M2 13 Q7 19 13 13 Q19 7 24 13" stroke="#93c5fd" stroke-width="1" fill="none" stroke-dasharray="2 2"/>'
-        "</svg>"
-    )
+    header_html = _render_app_header(model_name, user_name, developer, run_info, now)
 
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>ESM Benchmarking Report</title>
+  <title>ClimateEval Report</title>
+  {_THEME_BOOT}
   <style>{_CSS}</style>
 </head>
 <body>
 <div class="app-shell">
 
-  <header class="app-header">
-    <div class="header-logo">{logo_svg}</div>
-    <div class="header-title">
-      <h1>ESM Benchmarking Report</h1>
-      <div class="header-meta">{chips}</div>
-    </div>
-  </header>
+  {header_html}
 
   <div class="app-body" id="appBody">
 
@@ -616,6 +936,7 @@ def build_html_shell(
     model_name: str = "",
     user_name: str = "",
     developer: str = "",
+    run_info: dict[str, str] | None = None,
 ) -> str:
     """Render the full HTML shell for the web server (sidebar + empty content panels).
 
@@ -626,67 +947,54 @@ def build_html_shell(
         model_name: Model label shown in the report header.
         user_name: Analyst / user name shown in the report header.
         developer: Benchmarking tool developer name.
+        run_info: Extra run metadata rendered as chips in the header.
 
     Returns
     -------
         Full HTML string for the shell page served at GET /.
     """
     from climateeval.report._db import get_var_cols
-    from climateeval.report._figures import _var_label
 
     now = datetime.now(tz=UTC).strftime("%Y-%m-%d %H:%M UTC")
 
     # ── Sidebar ──
-    sidebar_items = (
-        "<div class='sidebar-section-label'>Overview</div>"
-        "<div class='sidebar-item active' data-section='leaderboard' "
-        "onclick='sidebarNav(\"leaderboard\")'>"
-        "<span class='sidebar-icon'>🏆</span>Leaderboard"
-        "</div>"
-        "<div class='sidebar-divider'></div>"
-        "<div class='sidebar-section-label'>Tiers</div>"
-    )
-    for tier in tiers:
-        tid = tier["id"]
-        tlabel = html_module.escape(tier["label"])
-        sidebar_items += (
-            f"<div class='sidebar-item' data-section='{tid}' "
-            f"onclick='sidebarNav(\"{tid}\")'>"
-            f"<span class='sidebar-icon'>📂</span>{tlabel}"
-            f"</div>"
-        )
+    sidebar_items = _render_sidebar([(tier["id"], tier["label"]) for tier in tiers])
 
     # ── Leaderboard panel (figures fetched via JS on load) ──
-    lb_panel = """
-<div class='content-panel active' id='panel-leaderboard'>
-  <h2 class='section-heading'>Performance Leaderboard</h2>
-  <div class='lb-section'>
-    <div class='metric-note'>
-      Overall Score = normalized average of weighted RMSE, Pearson&nbsp;r, and
-      Earth Mover&rsquo;s Distance across all diagnostics and variables.
-      100&nbsp;% = best possible.
-    </div>
-    <div class='scoreboard-wrap'>
-      <div id='scoreboard-graph' style='width:100%;min-height:320px;'></div>
-    </div>
-    <div id='lb-summary-container'></div>
-    <div class='detail-section'>
-      <details><summary>Full metrics table</summary>
-        <div id='lb-detail-container'></div>
-      </details>
-    </div>
-  </div>
-</div>"""
+    roles = dataset_roles(tier["db_data"] for tier in tiers)
+    lb_panel = (
+        "<div class='content-panel active' id='panel-leaderboard'>"
+        + _render_leaderboard_cards(
+            "<div class='scoreboard-wrap'>"
+            "<div id='scoreboard-graph' style='width:100%;min-height:320px;'></div>"
+            "</div>",
+            "<div id='lb-summary-container'></div>",
+            "<div id='lb-detail-container'></div>",
+            roles,
+            model_name,
+        )
+        + "</div>"
+    )
+    # The JS table renderers need the roles, header labels and badges.
+    lb_meta_json = json.dumps(
+        {
+            "roles": roles,
+            "badges": {did: role_badge(did, roles) for did in roles},
+            "headers": {
+                col: detail_header(col)
+                for col in ("data_id", "tier", "diagnostic", "var_id", *METRIC_INFO)
+            },
+            "overallHeader": detail_header("overall"),
+            "unrankedNote": UNRANKED_NOTE,
+        }
+    )
 
     # ── Tier panels ──
     all_toolbars = ""
     all_panels = lb_panel
 
     def _diag_label(diag_name: str, dtype: str) -> str:
-        return _DIAG_LABELS.get(diag_name) or _DIAG_LABELS.get(dtype, diag_name)
-
-    def _diag_icon(diag_name: str, dtype: str) -> str:
-        return _DIAG_ICONS.get(diag_name) or _DIAG_ICONS.get(dtype, "")
+        return _diag_display_label(diag_name, dtype)
 
     def _render_shell_diagnostic(
         tier_id: str,
@@ -703,11 +1011,18 @@ def build_html_shell(
         def _btn_label(v: dict) -> str:
             return v["id"]
 
+        title_parts = {
+            v["id"]: _var_title(v["id"], v["long_name"], v["units"]) for v in variables
+        }
+
         var_buttons = "".join(
-            "<button class='var-pill {active}' data-var='{vid}' title='{vid}' "
+            "<button type='button' class='var-pill {active}' data-var='{vid}' "
+            "aria-pressed='{pressed}' title='{tooltip}' "
             'onclick=\'showVarPanel("{scope}", "{vid}")\'>{label}</button>'.format(
                 active="active" if v["id"] == first_var else "",
+                pressed="true" if v["id"] == first_var else "false",
                 vid=html_module.escape(v["id"]),
+                tooltip=html_module.escape(title_parts[v["id"]][0]),
                 scope=scope_id,
                 label=html_module.escape(_btn_label(v)),
             )
@@ -721,11 +1036,12 @@ def build_html_shell(
             graph_id = f"graph-{scope_id}-{vid}"
             api_url = f"/api/figure/{tier_id}/{diag_name}/{vid}"
             active = "active" if vid == first_var else ""
+            search_key = html_module.escape(f"{vid} {v['long_name']}".lower())
             panels += (
                 f"<div class='plot-panel {active}' id='{panel_id}' "
-                f"data-graph='{graph_id}' data-search='{html_module.escape(vid.lower())}'>"
+                f"data-graph='{graph_id}' data-search='{search_key}'>"
                 f"<div class='plot-title-bar'>"
-                f"<span class='plot-title-text'>{html_module.escape(_btn_label(v))}</span>"
+                f"<span class='plot-title-text'>{title_parts[vid][1]}</span>"
                 f"</div>"
                 f"<div id='{graph_id}' style='height:{height}px;width:100%;' "
                 f"data-api-url='{html_module.escape(api_url)}'></div>"
@@ -734,7 +1050,7 @@ def build_html_shell(
 
         return (
             f"<div id='diag-{scope_id}' class='diag-content'>"
-            f"<div class='var-nav'>{var_buttons}</div>"
+            f"{_render_var_nav(scope_id, var_buttons, len(variables))}"
             f"{panels}"
             f"</div>"
         )
@@ -746,7 +1062,7 @@ def build_html_shell(
 
         # Collect diagnostics with variables
         diags_for_toolbar: list[tuple[str, str]] = []  # (diag_name, dtype)
-        sections_html = ""
+        section_html_by_diag: dict[str, str] = {}
 
         for diag_name, tables in db_data.items():
             if "raw_output" not in tables:
@@ -757,6 +1073,10 @@ def build_html_shell(
 
             variables = []
             for var_id in get_var_cols(data_df):
+                # Histogram figures are keyed by the binned variable; the
+                # density columns are their y-values, not variables of their own.
+                if dtype == "Histogram" and var_id.startswith("density_"):
+                    continue
                 if data_df[var_id].isna().all():
                     continue
                 long_name, units = _var_label(var_id, variables_df)
@@ -767,90 +1087,40 @@ def build_html_shell(
 
             diags_for_toolbar.append((diag_name, dtype))
             label = _diag_label(diag_name, dtype)
-            icon = _diag_icon(diag_name, dtype)
             content = _render_shell_diagnostic(tier_id, diag_name, dtype, variables)
-            sections_html += (
+            section_html_by_diag[diag_name] = (
                 f"<div class='diag-section' data-diag='{diag_name}' "
                 f"id='diag-sec-{tier_id}-{diag_name}'>"
-                f"<div class='diag-section-header'>"
-                f"<span class='diag-section-icon'>{icon}</span>"
-                f"<span class='diag-section-title'>{html_module.escape(label)}</span>"
-                f"</div>"
+                f"{_section_header(label, dtype)}"
                 f"{content}"
                 f"</div>"
             )
+        sections_html = _wrap_sections_by_category(section_html_by_diag, diag_types)
 
-        # Toolbar
-        filter_btns = (
-            f"<button class='diag-filter-btn active' data-diag='all' "
-            f'onclick=\'filterDiag("{tier_id}","all")\'>All</button>'
-        )
-        for dname, dtype in diags_for_toolbar:
-            label = _diag_label(dname, dtype)
-            icon = _diag_icon(dname, dtype)
-            filter_btns += (
-                f"<button class='diag-filter-btn' data-diag='{dname}' "
-                f'onclick=\'filterDiag("{tier_id}","{dname}")\'>'
-                f"{icon} {html_module.escape(label)}</button>"
-            )
-
-        search_svg = (
-            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">'
-            '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>'
-            "</svg>"
-        )
-        all_toolbars += (
-            f"<div class='content-toolbar' id='toolbar-{tier_id}' style='display:none'>"
-            f"<div class='diag-filter-btns'>{filter_btns}</div>"
-            f"<div class='toolbar-sep'></div>"
-            f"<div class='search-wrap'>{search_svg}"
-            f"<input class='search-input' type='text' placeholder='Search plots…' "
-            f"oninput='searchPlots(this.value)'></div>"
-            f"</div>"
+        all_toolbars += _render_toolbar(
+            tier_id,
+            Path(tier["db_path"]),
+            [(dname, _diag_label(dname, dtype)) for dname, dtype in diags_for_toolbar],
+            diag_types,
         )
         all_panels += (
             f"<div class='content-panel' id='panel-{tier_id}' data-type='tier'>"
-            f"<p class='db-source'>{html_module.escape(str(tier['db_path']))}</p>"
             f"{sections_html}"
             f"<div class='search-no-results'>No plots match your search.</div>"
             f"</div>"
         )
 
-    # ── Header chips ──
-    chips = ""
-    if model_name:
-        chips += (
-            f"<span class='header-chip'><span>Model</span> "
-            f"<strong>{html_module.escape(model_name)}</strong></span>"
-        )
-    if user_name:
-        chips += (
-            f"<span class='header-chip'><span>User</span> "
-            f"<strong>{html_module.escape(user_name)}</strong></span>"
-        )
-    dev_str = developer or "diffESM Benchmarking"
-    chips += (
-        f"<span class='header-chip'><span>Tool</span> "
-        f"<strong>{html_module.escape(dev_str)}</strong></span>"
-    )
-    chips += f"<span class='header-chip'><span>Generated</span> <strong>{now}</strong></span>"
-
-    logo_svg = (
-        '<svg width="26" height="26" viewBox="0 0 26 26" fill="none" '
-        'xmlns="http://www.w3.org/2000/svg">'
-        '<circle cx="13" cy="13" r="11" stroke="#60a5fa" stroke-width="1.5" fill="none"/>'
-        '<path d="M2 13 Q7 7 13 13 Q19 19 24 13" stroke="#60a5fa" stroke-width="1.5" fill="none"/>'
-        '<path d="M2 13 Q7 19 13 13 Q19 7 24 13" stroke="#93c5fd" stroke-width="1" fill="none" stroke-dasharray="2 2"/>'
-        "</svg>"
-    )
+    header_html = _render_app_header(model_name, user_name, developer, run_info, now)
 
     # In server mode, serve Plotly.js via the /plotly.js endpoint so the HTML
     # shell stays small and loads instantly.
     plotly_tag = '<script src="/plotly.js"></script>'
 
     # Leaderboard JS: fetch data from /api/leaderboard and render
-    lb_js = """
+    # Raw string: the \" inside the JS must reach the browser as an escape.
+    lb_js = r"""
 <script>
+var _lbMeta = __LB_META__;
 (function() {
   fetch('/api/leaderboard')
     .then(function(r) { return r.json(); })
@@ -859,7 +1129,7 @@ def build_html_shell(
         var el = document.getElementById('scoreboard-graph');
         if (el) {
           data.scoreboard.layout.autosize = true;
-          Plotly.newPlot(el, data.scoreboard.data, data.scoreboard.layout,
+          _plotThemed(el, data.scoreboard.data, data.scoreboard.layout,
             {responsive:true, displayModeBar:false});
         }
       }
@@ -869,31 +1139,37 @@ def build_html_shell(
     .catch(function(e) { console.warn('Leaderboard load failed:', e); });
 })();
 
+function _isModel(ds) {
+  return !!(_lbMeta.roles[ds] && _lbMeta.roles[ds].role === 'to_benchmark');
+}
+
 function _renderSummaryTable(rows) {
   var medals = {1:'medal-1', 2:'medal-2', 3:'medal-3'};
   var html = "<div class='lb-table-wrap'><table class='lb' id='lb-summary'>"
     + "<thead><tr>"
     + "<th class='sortable' onclick='sortTable(\"lb-summary\",0,true)'>Rank</th>"
-    + "<th class='sortable' onclick='sortTable(\"lb-summary\",1,false)'>Data Source</th>"
-    + "<th class='sortable' onclick='sortTable(\"lb-summary\",2,true)'>Overall Score</th>"
+    + "<th class='sortable' onclick='sortTable(\"lb-summary\",1,false)'>Dataset</th>"
+    + "<th class='sortable' onclick='sortTable(\"lb-summary\",2,true)'>" + _lbMeta.overallHeader + "</th>"
     + "</tr></thead><tbody>";
+  var unranked = false;
   rows.forEach(function(row) {
-    var rank = row['Rank'] || 0;
+    var rank = typeof row['Rank'] === 'number' ? row['Rank'] : null;
     var ds   = row['data_id'] || '';
     var sc   = typeof row['Overall Score'] === 'number' ? row['Overall Score'] : 0;
     var pct  = (sc * 100).toFixed(1);
-    var h    = Math.round(sc * 120);
-    var color = 'hsl(' + h + ',65%,45%)';
-    var cls  = medals[rank] || '';
-    html += "<tr>"
-      + "<td class='rank " + cls + "'>" + rank + "</td>"
-      + "<td><strong>" + _esc(ds) + "</strong></td>"
+    var cls  = rank ? (medals[rank] || '') : '';
+    var rowCls = _isModel(ds) ? 'is-model' : (rank ? '' : 'is-ref');
+    if (!rank) unranked = true;
+    html += "<tr class='" + rowCls + "'>"
+      + "<td class='rank " + cls + "'>" + (rank ? rank : '–') + "</td>"
+      + "<td>" + _esc(ds) + (_lbMeta.badges[ds] || '') + "</td>"
       + "<td class='score-cell bar-cell'>"
-      + "<div class='bar-bg' style='width:" + pct + "%;background:" + color + ";'></div>"
-      + "<span class='bar-val' style='color:" + color + "'>" + pct + "%</span>"
+      + "<div class='bar-bg' style='width:" + pct + "%;'></div>"
+      + "<span class='bar-val'>" + pct + "%</span>"
       + "</td></tr>";
   });
   html += "</tbody></table></div>";
+  if (unranked) html += "<p class='lb-note'>" + _lbMeta.unrankedNote + "</p>";
   var el = document.getElementById('lb-summary-container');
   if (el) el.innerHTML = html;
 }
@@ -906,11 +1182,11 @@ function _renderDetailTable(rows) {
   keys.forEach(function(k, i) {
     var num = !strCols[k];
     html += "<th class='sortable' onclick='sortTable(\"lb-detail\"," + i + "," + num + ")'>"
-      + _esc(k) + "</th>";
+      + (_lbMeta.headers[k] || _esc(k)) + "</th>";
   });
   html += "</tr></thead><tbody>";
   rows.forEach(function(row) {
-    html += "<tr>";
+    html += "<tr class='" + (_isModel(row['data_id']) ? 'is-model' : '') + "'>";
     keys.forEach(function(k) {
       var v = row[k];
       if (v === null || v === undefined) {
@@ -938,19 +1214,14 @@ function _esc(s) {
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>ESM Benchmarking Report</title>
+  <title>ClimateEval Report</title>
+  {_THEME_BOOT}
   <style>{_CSS}</style>
 </head>
 <body>
 <div class="app-shell">
 
-  <header class="app-header">
-    <div class="header-logo">{logo_svg}</div>
-    <div class="header-title">
-      <h1>ESM Benchmarking Report</h1>
-      <div class="header-meta">{chips}</div>
-    </div>
-  </header>
+  {header_html}
 
   <div class="app-body" id="appBody">
 
@@ -976,6 +1247,6 @@ function _esc(s) {
 
 {plotly_tag}
 <script>{_JS}</script>
-{lb_js}
+{lb_js.replace("__LB_META__", lb_meta_json)}
 </body>
 </html>"""

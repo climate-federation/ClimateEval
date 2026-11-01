@@ -28,17 +28,17 @@ from urllib.parse import urlparse
 
 import pandas as pd
 
+from climateeval.report._common import _var_label
 from climateeval.report._db import detect_diag_type, get_var_cols, read_database
+from climateeval.report._figures import _diag_display_label
 from climateeval.report._figures import (
-    _DIAG_ICONS,
-    _DIAG_LABELS,
     _FIGURE_BUILDERS,
-    _var_label,
 )
 from climateeval.report._html import build_html_shell, generate_portable_html
 from climateeval.report._leaderboard import (
     build_leaderboard_data,
     build_scoreboard_figure,
+    dataset_roles,
 )
 
 # ---------------------------------------------------------------------------
@@ -65,6 +65,7 @@ def _load_state(
     model_name: str,
     user_name: str,
     developer: str,
+    run_info: dict[str, str] | None = None,
 ) -> None:
     """Read all DuckDB files and build the server state."""
     tiers: list[dict[str, Any]] = []
@@ -106,12 +107,14 @@ def _load_state(
 
     _STATE["tiers"] = tiers
     _STATE["all_metrics"] = all_metrics
+    _STATE["roles"] = dataset_roles(tier["db_data"] for tier in tiers)
     _STATE["html_shell"] = build_html_shell(
         tiers,
         all_metrics,
         model_name,
         user_name,
         developer,
+        run_info,
     )
     _STATE["lb_json"] = _build_leaderboard_json()
 
@@ -139,11 +142,16 @@ def _build_diag_figures(tier_id: str, diag_name: str) -> None:
     try:
         figures = builder(data_df, variables_df, metrics_df)
     except Exception as exc:
-        print(f"[warn] figure build failed for {tier_id}/{diag_name}: {exc}", file=sys.stderr)
+        print(
+            f"[warn] figure build failed for {tier_id}/{diag_name}: {exc}",
+            file=sys.stderr,
+        )
         return
     with _fig_cache_lock:
         for vid, fig in figures.items():
-            _STATE["fig_cache"].setdefault((tier_id, diag_name, vid), fig.to_json().encode())
+            _STATE["fig_cache"].setdefault(
+                (tier_id, diag_name, vid), fig.to_json().encode()
+            )
 
 
 def _get_figure_json(tier_id: str, diag_name: str, var_id: str) -> bytes | None:
@@ -165,8 +173,7 @@ def _prebuild_all_figures() -> None:
         for diag_name in tier["db_data"]:
             with _fig_cache_lock:
                 already_built = any(
-                    k[0] == tier_id and k[1] == diag_name
-                    for k in _STATE["fig_cache"]
+                    k[0] == tier_id and k[1] == diag_name for k in _STATE["fig_cache"]
                 )
             if not already_built:
                 _build_diag_figures(tier_id, diag_name)
@@ -182,11 +189,15 @@ def _build_leaderboard_json() -> bytes:
     """Return the leaderboard payload (scoreboard figure + summary rows) as JSON bytes."""
     payload: dict[str, Any] = {}
 
-    scoreboard_fig = build_scoreboard_figure(_STATE["all_metrics"])
+    scoreboard_fig = build_scoreboard_figure(
+        _STATE["all_metrics"], roles=_STATE.get("roles")
+    )
     if scoreboard_fig is not None:
         payload["scoreboard"] = json.loads(scoreboard_fig.to_json())
 
-    summary_df, detail_df = build_leaderboard_data(_STATE["all_metrics"])
+    summary_df, detail_df = build_leaderboard_data(
+        _STATE["all_metrics"], _STATE.get("roles")
+    )
     if not summary_df.empty:
         payload["summary"] = json.loads(summary_df.to_json(orient="records"))
     if not detail_df.empty:
@@ -224,6 +235,10 @@ def _build_structure() -> bytes:
 
             variables = []
             for var_id in get_var_cols(data_df):
+                # Histogram figures are keyed by the binned variable; the
+                # density columns are their y-values, not variables of their own.
+                if dtype == "Histogram" and var_id.startswith("density_"):
+                    continue
                 if data_df[var_id].isna().all():
                     continue
                 long_name, units = _var_label(var_id, variables_df)
@@ -236,9 +251,7 @@ def _build_structure() -> bytes:
                 {
                     "name": diag_name,
                     "type": dtype,
-                    "label": _DIAG_LABELS.get(diag_name)
-                    or _DIAG_LABELS.get(dtype, diag_name),
-                    "icon": _DIAG_ICONS.get(diag_name) or _DIAG_ICONS.get(dtype, ""),
+                    "label": _diag_display_label(diag_name, dtype),
                     "variables": variables,
                 },
             )
@@ -337,6 +350,7 @@ def serve(
     model_name: str = "",
     user_name: str = "",
     developer: str = "",
+    run_info: dict[str, str] | None = None,
     host: str = "127.0.0.1",
     port: int = 8765,
     open_browser: bool = True,
@@ -349,6 +363,7 @@ def serve(
         model_name: Model label shown in the report header.
         user_name: Analyst / user name shown in the report header.
         developer: Benchmarking tool developer name.
+        run_info: Extra run metadata rendered as chips in the header.
         host: Server bind address.
         port: Server port.
         open_browser: If True, open the default web browser automatically.
@@ -356,7 +371,7 @@ def serve(
                    to that location using generate_portable_html().
     """
     print("Loading databases…", flush=True)  # noqa: T201
-    _load_state(db_paths, model_name, user_name, developer)
+    _load_state(db_paths, model_name, user_name, developer, run_info)
     n_tiers = len(_STATE["tiers"])
     print(  # noqa: T201
         f"  Loaded {n_tiers} tier(s): {[t['label'] for t in _STATE['tiers']]}",
@@ -371,6 +386,7 @@ def serve(
             model_name=model_name,
             user_name=user_name,
             developer=developer,
+            run_info=run_info,
         )
         save_html.write_text(html_content, encoding="utf-8")
         print(f"  HTML saved to {save_html}", flush=True)  # noqa: T201
@@ -381,7 +397,9 @@ def serve(
     print("Press Ctrl-C to stop.\n", flush=True)  # noqa: T201
 
     # Pre-build all figures in background so the first click hits the cache.
-    threading.Thread(target=_prebuild_all_figures, daemon=True, name="fig-prebuild").start()
+    threading.Thread(
+        target=_prebuild_all_figures, daemon=True, name="fig-prebuild"
+    ).start()
 
     if open_browser:
         threading.Timer(0.5, webbrowser.open, args=(url,)).start()

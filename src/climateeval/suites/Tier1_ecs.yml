@@ -1,3 +1,0 @@
-- name: ecs
-  diagnostic: climateeval.diags.complex.ECS
-  additional_diagnostic_kwargs: {}
