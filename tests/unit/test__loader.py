@@ -10,7 +10,12 @@ import pytest
 from iris.coords import DimCoord
 from iris.cube import Cube
 
-from climateeval._loader import _overlaps_years, _timerange_years, load_cmor_dir
+from climateeval._loader import (
+    _overlaps_years,
+    _select_drs_leaves,
+    _timerange_years,
+    load_cmor_dir,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -152,3 +157,48 @@ def test_timerange_years(
     expected: tuple[int, int] | None,
 ) -> None:
     assert _timerange_years(timerange) == expected
+
+
+def test_tree_without_drs_versions_keeps_every_leaf(tmp_path: Path) -> None:
+    # <var>/<file> directories carry no <grid>/<version> level to select from
+    _save(
+        _make_cube("tas", 2000, value=1.0),
+        tmp_path / "tas" / _cmor_name("tas", 2000),
+    )
+    _save(_make_cube("pr", 2000, value=2.0), tmp_path / "pr" / _cmor_name("pr", 2000))
+    cubes = load_cmor_dir(tmp_path)
+    by_name = {c.var_name: c for c in cubes}
+    assert sorted(by_name) == ["pr", "tas"]
+    assert float(by_name["tas"].data[0, 0, 0]) == pytest.approx(1.0)
+    assert float(by_name["pr"].data[0, 0, 0]) == pytest.approx(2.0)
+
+
+def test_select_drs_leaves_mixes_plain_and_versioned(tmp_path: Path) -> None:
+    plain = tmp_path / "fx"
+    old = tmp_path / "tas" / "gn" / "v20200101"
+    new = tmp_path / "tas" / "gn" / "v20240101"
+    other_grid = tmp_path / "tas" / "gr" / "v20250101"
+    selected = _select_drs_leaves([old, plain, other_grid, new], "gr")
+    assert selected == sorted([plain, other_grid])
+    # Without the preferred grid, the first grid alphabetically is used
+    assert _select_drs_leaves([old, new, other_grid], "gx") == [new]
+
+
+def test_no_file_within_timerange_returns_empty(tmp_path: Path) -> None:
+    _save(_make_cube("tas", 2000), tmp_path / _cmor_name("tas", 2000))
+    cubes = load_cmor_dir(tmp_path, timerange="20100101/20151231")
+    assert len(cubes) == 0
+
+
+def test_drs_tree_skips_variables_outside_timerange(tmp_path: Path) -> None:
+    root = tmp_path / "Amon"
+    _save(
+        _make_cube("tas", 2000),
+        root / "tas" / "gn" / "v20200101" / _cmor_name("tas", 2000),
+    )
+    _save(
+        _make_cube("pr", 2010),
+        root / "pr" / "gn" / "v20200101" / _cmor_name("pr", 2010),
+    )
+    cubes = load_cmor_dir(root, timerange="20000101/20051231")
+    assert [c.var_name for c in cubes] == ["tas"]
