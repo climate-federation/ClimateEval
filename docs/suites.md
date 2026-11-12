@@ -119,7 +119,7 @@ order to diagnose a model from the basics upward:
 | `Tier2_atmosphere_monthly` | Atmospheric climatology (annual cycle, maps, zonal means/profiles, time series) vs ERA5/GPCP/CERES-EBAF + CMIP6. |
 | `Tier2_ocean_monthly` | Ocean climatology: SST, salinity, chlorophyll, mixed-layer depth, Niño 3.4, AMOC, ocean heat content. |
 | `Tier2_sea_ice_monthly` | Sea-ice area: annual cycle, seasonal minimum (NH September / SH February), maps. |
-| `Tier2_land_monthly` | Land carbon fluxes (GPP) vs FLUXCOM + CMIP6: global land totals (annual cycle, time series) and maps. Needs `sftlf` and `areacella`. |
+| `Tier2_land_monthly` | Land carbon fluxes (GPP) vs FLUXCOM + CMIP6: global land totals (annual cycle, time series) and maps. Needs `sftlf` and `areacella`, and a time range within 1980–2013 (the CLI default for this suite). |
 
 ### Tier 3 — variability, processes & feedbacks
 

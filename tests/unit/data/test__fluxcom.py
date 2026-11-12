@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ftplib
 import tempfile
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from iris.cube import Cube
 import climateeval.data._fluxcom
 from climateeval import Variable
 from climateeval.data import FLUXCOM
+from climateeval.data._fluxcom import FTP_TIMEOUT, _FLUXCOMDownloader
 
 #: Raw FLUXCOM grid of the tests: latitudes descending, longitudes in
 #: [-180, 180] (as in the original file).
@@ -39,8 +41,13 @@ def _raw_land_fraction_cube() -> Cube:
 class _FakeFTPDownloader(FTPDownloader):
     """Write a raw land fraction instead of downloading."""
 
+    closed = False
+
     def connect(self) -> None:
         pass
+
+    def close(self) -> None:
+        type(self).closed = True
 
     def download_folder(
         self,
@@ -61,7 +68,12 @@ class _FakeFTPDownloader(FTPDownloader):
 @pytest.fixture(autouse=True)
 def _offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Fake the FTP server and skip the ESMValTool GPP formatter."""
-    monkeypatch.setattr(climateeval.data._fluxcom, "FTPDownloader", _FakeFTPDownloader)
+    monkeypatch.setattr(
+        climateeval.data._fluxcom,
+        "_FLUXCOMDownloader",
+        _FakeFTPDownloader,
+    )
+    monkeypatch.setattr(_FakeFTPDownloader, "closed", False)
     monkeypatch.setattr(
         FLUXCOM,
         "_esmvaltool_cmorizer_format",
@@ -91,3 +103,72 @@ def test_land_fraction_formatted_like_gpp(tmp_path: Path) -> None:
     # The cell at 67.5N, 150W (raw row 0, column 0) moved with its coordinates
     assert cube.data[3, 3] == RAW_LAND_FRACTION[0, 0]
     assert cube.data[0, 0] == RAW_LAND_FRACTION[3, 3]
+
+
+def test_connection_closed_after_download(tmp_path: Path) -> None:
+    FLUXCOM().download(Variable("sftlf", "sftlf", "fx"), tmp_path / "data")
+
+    assert _FakeFTPDownloader.closed
+
+
+def test_connection_closed_after_failed_download(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(*_args: object, **_kwargs: object) -> None:
+        msg = "transfer failed"
+        raise TimeoutError(msg)
+
+    monkeypatch.setattr(_FakeFTPDownloader, "download_folder", fail)
+
+    with pytest.raises(TimeoutError, match="transfer failed"):
+        FLUXCOM().download(Variable("gpp", "gpp", "mon"), tmp_path / "data")
+
+    assert _FakeFTPDownloader.closed
+    # Nothing was formatted from the incomplete download
+    assert not list((tmp_path / "data").rglob("*.nc"))
+
+
+class _FakeFTP:
+    """Record how the FTP connection is opened and closed."""
+
+    instances: list[_FakeFTP] = []  # noqa: RUF012
+
+    def __init__(self, server: str, timeout: float | None = None) -> None:
+        self.server = server
+        self.timeout = timeout
+        self.logged_in = False
+        self.closed = False
+        self.instances.append(self)
+
+    def login(self) -> None:
+        self.logged_in = True
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_downloader_connects_with_timeout(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(_FakeFTP, "instances", [])
+    monkeypatch.setattr(ftplib, "FTP", _FakeFTP)
+    downloader = _FLUXCOMDownloader(
+        original_data_dir=tmp_path,
+        server="ftp.example.org",
+        dataset="FLUXCOM",
+        dataset_info={"tier": 3},
+        overwrite=False,
+    )
+
+    downloader.close()  # no connection yet: nothing to close
+    downloader.connect()
+    (client,) = _FakeFTP.instances
+    assert client.server == "ftp.example.org"
+    assert client.timeout == FTP_TIMEOUT
+    assert client.logged_in
+    assert not client.closed
+
+    downloader.close()
+    assert client.closed

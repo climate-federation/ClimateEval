@@ -108,7 +108,7 @@ and makes the conversion unambiguous.
 - Monthly means for the `*_monthly` suites (`Tier3_atmosphere_subdaily` needs
   sub-daily data).
 - The data must **fully cover** the requested `--timerange` (default
-  `19790101/20141231`). Do not pad the data — pass a `--timerange` matching
+  `19790101/20141231`; `19800101/20131231` for `Tier2_land_monthly`). Do not pad the data — pass a `--timerange` matching
   your run instead, e.g. `--timerange 19900101/20091231` for a 1990–2009 run.
   The same range is applied to the references, so pick one they cover too.
 

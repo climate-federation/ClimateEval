@@ -145,6 +145,30 @@ def _spinner(message: str) -> Iterator[None]:
 DEFAULT_SUITE = "Tier2_atmosphere_monthly"
 DEFAULT_TIMERANGE = "19790101/20141231"
 
+#: Default time ranges of suites whose reference data does not cover
+#: ``DEFAULT_TIMERANGE`` (a reference that does not cover the requested range
+#: is dropped). Used when ``--timerange`` is not given.
+SUITE_DEFAULT_TIMERANGES = {
+    # FLUXCOM covers 1980-2013
+    "Tier2_land_monthly": "19800101/20131231",
+}
+
+
+def _suite_timerange_help() -> str:
+    """Describe the suite-specific default time ranges."""
+    return ", ".join(
+        f"{timerange} for {suite}"
+        for suite, timerange in SUITE_DEFAULT_TIMERANGES.items()
+    )
+
+
+def _suite_timerange(suite_name: str, timerange: str | None) -> str:
+    """Get the time range of a suite (``timerange`` if given by the user)."""
+    if timerange is not None:
+        return timerange
+    return SUITE_DEFAULT_TIMERANGES.get(Path(suite_name).stem, DEFAULT_TIMERANGE)
+
+
 # CMOR filename convention: <var>_<table>_<source_id>_<experiment>_...
 _CMOR_FNAME_RE = re.compile(r"^[A-Za-z0-9]+_[A-Za-z0-9]+_([A-Za-z0-9-]+)_")
 
@@ -255,8 +279,11 @@ def _add_benchmark_parser(subparsers: Any) -> None:
     )
     parser.add_argument(
         "--timerange",
-        default=DEFAULT_TIMERANGE,
-        help=f"ISO time range applied to every dataset (default: {DEFAULT_TIMERANGE}).",
+        default=None,
+        help=(
+            f"ISO time range applied to every dataset (default: "
+            f"{DEFAULT_TIMERANGE}; {_suite_timerange_help()})."
+        ),
     )
     parser.add_argument(
         "--data-root",
@@ -333,10 +360,10 @@ def _add_check_parser(subparsers: Any) -> None:
     )
     parser.add_argument(
         "--timerange",
-        default=DEFAULT_TIMERANGE,
+        default=None,
         help=(
             f"ISO time range the benchmark will use; the data must cover it "
-            f"(default: {DEFAULT_TIMERANGE})."
+            f"(default: {DEFAULT_TIMERANGE}; {_suite_timerange_help()})."
         ),
     )
     parser.add_argument(
@@ -356,10 +383,18 @@ def _cmd_check(args: argparse.Namespace) -> None:
     from climateeval._check import check_model_data
 
     suite_names = args.suite or [DEFAULT_SUITE]
+    timeranges = {_suite_timerange(s, args.timerange) for s in suite_names}
+    if len(timeranges) > 1:
+        msg = (
+            f"The selected suites have different default time ranges "
+            f"({', '.join(sorted(timeranges))}); check them one at a time or "
+            f"pass --timerange"
+        )
+        raise SystemExit(msg)
     report = check_model_data(
         args.model,
         suites=suite_names,
-        timerange=args.timerange,
+        timerange=timeranges.pop(),
     )
     if report.n_cubes == 0:
         msg = f"No NetCDF data found in {args.model}"
@@ -569,9 +604,16 @@ def _cmd_benchmark(args: argparse.Namespace) -> None:  # noqa: PLR0915 - orchest
         args.name = _infer_model_name(args.model) or "model"
         logger.info(f"Model name '{args.name}' derived from the input files")
 
+    suite_names = args.suite or [DEFAULT_SUITE]
+    timeranges = {s: _suite_timerange(s, args.timerange) for s in suite_names}
+
+    # One load per distinct time range (files outside it are skipped)
     with _spinner("Loading model data"):
-        cubes = load_cmor_dir(args.model, timerange=args.timerange)
-    if not cubes:
+        cubes_of_timerange = {
+            timerange: load_cmor_dir(args.model, timerange=timerange)
+            for timerange in dict.fromkeys(timeranges.values())
+        }
+    if not any(cubes_of_timerange.values()):
         msg = f"No NetCDF data found in {args.model}"
         raise SystemExit(msg)
 
@@ -593,11 +635,10 @@ def _cmd_benchmark(args: argparse.Namespace) -> None:  # noqa: PLR0915 - orchest
     out_dir = args.out or Path(f"{args.name}_benchmark")
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    suite_names = args.suite or [DEFAULT_SUITE]
     user_name = _full_user_name()
     run_info = {
         "Data": str(args.model.resolve()),
-        "Time range": args.timerange,
+        "Time range": ", ".join(dict.fromkeys(timeranges.values())),
         "Suites": ", ".join(Path(s).stem for s in suite_names),
         "Host": socket.gethostname(),
     }
@@ -611,12 +652,16 @@ def _cmd_benchmark(args: argparse.Namespace) -> None:  # noqa: PLR0915 - orchest
         suite = Suite(
             suite_name,
             diagnostic_kwargs=diagnostic_kwargs,
-            variable_kwargs={"timerange": args.timerange},
+            variable_kwargs={"timerange": timeranges[suite_name]},
         )
         stem = Path(suite_name).stem
-        logger.info(f"Running suite '{stem}' (timerange {args.timerange})")
+        logger.info(f"Running suite '{stem}' (timerange {timeranges[suite_name]})")
         with _spinner(f"Running suite '{stem}' [{i}/{n_suites}]"):
-            suite.get_database(cubes, info, database_resource=f"duckdb://{db_path}")
+            suite.get_database(
+                cubes_of_timerange[timeranges[suite_name]],
+                info,
+                database_resource=f"duckdb://{db_path}",
+            )
         logger.info(f"Wrote database {db_path}")
         db_paths.append(db_path)
 

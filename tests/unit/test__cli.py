@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import pytest
 
@@ -161,3 +161,156 @@ def test_spinner_is_noop_without_tty() -> None:
     with _cli._spinner("working"):
         pass
     assert before == _cli._LOG_SINK_ID
+
+
+# --- Time ranges ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("suite", "timerange", "expected"),
+    [
+        ("Tier2_atmosphere_monthly", None, _cli.DEFAULT_TIMERANGE),
+        ("Tier2_land_monthly", None, "19800101/20131231"),
+        ("/some/dir/Tier2_land_monthly.yml", None, "19800101/20131231"),
+        ("Tier2_land_monthly", "20000101/20011231", "20000101/20011231"),
+    ],
+)
+def test_suite_timerange(suite: str, timerange: str | None, expected: str) -> None:
+    assert _cli._suite_timerange(suite, timerange) == expected
+
+
+def test_land_suite_default_timerange_within_fluxcom_coverage() -> None:
+    """FLUXCOM (1980-2013) is dropped as reference outside its coverage."""
+    start, end = _cli.SUITE_DEFAULT_TIMERANGES["Tier2_land_monthly"].split("/")
+    assert start >= "19800101"
+    assert end <= "20131231"
+
+
+def test_check_suites_with_different_default_timeranges(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit, match="different default time ranges"):
+        main(
+            [
+                "check",
+                str(tmp_path),
+                "--suite",
+                "Tier2_atmosphere_monthly",
+                "--suite",
+                "Tier2_land_monthly",
+            ],
+        )
+
+
+class _RecordingSuite:
+    """Record how the benchmark command runs its suites."""
+
+    runs: ClassVar[list[dict[str, Any]]] = []
+
+    def __init__(self, name: str, **kwargs: Any) -> None:
+        self._run = {"suite": name, **kwargs}
+
+    def get_database(self, cubes: Any, _info: Any, *, database_resource: str) -> None:
+        self.runs.append(
+            {**self._run, "cubes": cubes, "database_resource": database_resource},
+        )
+
+
+def test_benchmark_uses_suite_default_timeranges(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import climateeval._loader  # noqa: PLC0415
+    import climateeval.report  # noqa: PLC0415
+    import climateeval.suites  # noqa: PLC0415
+
+    monkeypatch.setattr(_RecordingSuite, "runs", [])
+    monkeypatch.setattr(climateeval.suites, "Suite", _RecordingSuite)
+    monkeypatch.setattr(
+        climateeval._loader,
+        "load_cmor_dir",
+        lambda _path, timerange: [f"cubes of {timerange}"],
+    )
+    report_calls: list[dict[str, Any]] = []
+
+    def generate_portable_html(_db_paths: Any, **kwargs: Any) -> str:
+        report_calls.append(kwargs)
+        return "<html></html>"
+
+    monkeypatch.setattr(
+        climateeval.report,
+        "generate_portable_html",
+        generate_portable_html,
+    )
+    out_dir = tmp_path / "out"
+
+    main(
+        [
+            "benchmark",
+            str(tmp_path),
+            "--name",
+            "X",
+            "--out",
+            str(out_dir),
+            "--suite",
+            "Tier2_atmosphere_monthly",
+            "--suite",
+            "Tier2_land_monthly",
+        ],
+    )
+
+    atmosphere, land = _RecordingSuite.runs
+    assert atmosphere["variable_kwargs"] == {"timerange": "19790101/20141231"}
+    assert atmosphere["cubes"] == ["cubes of 19790101/20141231"]
+    assert land["variable_kwargs"] == {"timerange": "19800101/20131231"}
+    assert land["cubes"] == ["cubes of 19800101/20131231"]
+    assert land["database_resource"] == f"duckdb://{out_dir}/Tier2_land_monthly.ddb"
+    (report_call,) = report_calls
+    assert report_call["run_info"]["Time range"] == (
+        "19790101/20141231, 19800101/20131231"
+    )
+    assert (out_dir / "X_report.html").read_text() == "<html></html>"
+
+
+def test_benchmark_explicit_timerange_applies_to_every_suite(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import climateeval._loader  # noqa: PLC0415
+    import climateeval.report  # noqa: PLC0415
+    import climateeval.suites  # noqa: PLC0415
+
+    monkeypatch.setattr(_RecordingSuite, "runs", [])
+    monkeypatch.setattr(climateeval.suites, "Suite", _RecordingSuite)
+    loads: list[str] = []
+
+    def load_cmor_dir(_path: Any, timerange: str) -> list[str]:
+        loads.append(timerange)
+        return ["cubes"]
+
+    monkeypatch.setattr(climateeval._loader, "load_cmor_dir", load_cmor_dir)
+    monkeypatch.setattr(
+        climateeval.report,
+        "generate_portable_html",
+        lambda _db_paths, **_kwargs: "",
+    )
+
+    main(
+        [
+            "benchmark",
+            str(tmp_path),
+            "--name",
+            "X",
+            "--out",
+            str(tmp_path / "out"),
+            "--timerange",
+            "20000101/20011231",
+            "--suite",
+            "Tier2_atmosphere_monthly",
+            "--suite",
+            "Tier2_land_monthly",
+        ],
+    )
+
+    assert loads == ["20000101/20011231"]  # the model data is loaded once
+    assert [run["variable_kwargs"] for run in _RecordingSuite.runs] == [
+        {"timerange": "20000101/20011231"},
+    ] * 2

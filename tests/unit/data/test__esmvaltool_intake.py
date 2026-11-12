@@ -4,7 +4,9 @@ import contextlib
 import re
 from typing import TYPE_CHECKING, Any, ClassVar
 
+import numpy as np
 import pytest
+from iris.coords import AncillaryVariable
 
 import climateeval.data._esmvaltool_intake
 from climateeval import Variable
@@ -14,6 +16,7 @@ from climateeval.data import (
     ESMValToolIntakeDataSource,
 )
 from climateeval.data._esmvaltool_intake import filter_intake_data_sources
+from climateeval.exceptions import DownloadError
 from tests.sample_data.create_sample_data_sources import get_simple_2d_cube
 
 if TYPE_CHECKING:
@@ -233,6 +236,9 @@ class _FakeDataset:
 
     instances: ClassVar[list[_FakeDataset]] = []
 
+    #: Supplementary variables "found" for the dataset.
+    found_supplementaries: ClassVar[tuple[str, ...]] = ("sftlf", "areacella")
+
     def __init__(self, **facets: Any) -> None:
         self.facets = facets
         self.supplementaries: list[dict[str, Any]] = []
@@ -245,7 +251,18 @@ class _FakeDataset:
         yield self
 
     def load(self) -> Cube:
-        return get_simple_2d_cube(var_name=self.facets["short_name"], units="1")
+        cube = get_simple_2d_cube(var_name=self.facets["short_name"], units="1")
+        if "sftlf" in self.found_supplementaries:
+            cube.add_ancillary_variable(
+                AncillaryVariable(
+                    np.full(cube.shape[1:], 100.0),
+                    standard_name="land_area_fraction",
+                    var_name="sftlf",
+                    units="%",
+                ),
+                (1, 2),
+            )
+        return cube
 
 
 class _CESM2(ESMValToolIntakeDataSource):
@@ -291,4 +308,30 @@ def test_download_land_supplementaries(
     for supplementary in dataset.supplementaries:
         assert supplementary["mip"] == "fx"
         assert supplementary["exp"] == supplementary["ensemble"] == "*"
+    assert path.exists()
+
+
+def test_download_land_variable_without_land_fraction_not_stored(
+    tmp_path: Path,
+    fake_dataset: type[_FakeDataset],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(fake_dataset, "found_supplementaries", ("areacella",))
+
+    with pytest.raises(DownloadError, match=r"No land fraction \(sftlf\)"):
+        _CESM2().download(Variable("gpp", "gpp", "mon"), tmp_path)
+
+    # Nothing is cached, so a later run searches for the land fraction again
+    assert not list(tmp_path.rglob("*.nc"))
+
+
+def test_download_non_land_variable_needs_no_land_fraction(
+    tmp_path: Path,
+    fake_dataset: type[_FakeDataset],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(fake_dataset, "found_supplementaries", ())
+
+    (path,) = _CESM2().download(Variable("tas", "tas", "mon"), tmp_path)
+
     assert path.exists()
