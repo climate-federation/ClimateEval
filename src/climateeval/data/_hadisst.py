@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 from climateeval.data._esmvaltool_cmorizer import ESMValToolCMORizerDataSource
 from climateeval.data._utils import DataSourceInformation
 
@@ -17,3 +19,6 @@ class HadISST(ESMValToolCMORizerDataSource):
     )
 
     _supported_var_names = ("tos", "siconc")
+
+    #: The CMORizer writes the sea-ice concentration under its legacy name.
+    _cmorizer_var_names: ClassVar[dict[str, str]] = {"sic": "siconc"}

@@ -113,15 +113,6 @@ def test_get_cube_downloads_and_formats(
     data_source.get_cube(tmp_path / "data", variable, download_missing_data=False)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "The ESACCI-SST CMORizer writes 'tos' for Oday and Omon; both are "
-        "stored in the directory of the requested frequency (no "
-        "'_file_prefix_pattern'/'_supported_frequencies' as for ESACCI-SEAICE), "
-        "so monthly 'tos' cannot be loaded after a download"
-    ),
-)
 def test_get_cube_does_not_mix_daily_and_monthly_data(
     data_source: ESACCISST,
     tmp_path: Path,

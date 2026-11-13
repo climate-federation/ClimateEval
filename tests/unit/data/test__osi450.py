@@ -45,7 +45,7 @@ def test_data_source(data_source_cls: type[_OSI450], name: str) -> None:
         references=("http://osisaf.met.no/p/ice/",),
     )
     assert data_source._supported_var_names == ("siconc",)
-    assert data_source._raw_var_name == "sic"
+    assert data_source._cmorizer_var_names == {"sic": "siconc"}
     # The tier selects the directory the formatted files are taken from
     assert data_source._tier == ESMVALTOOL_DATASETS[name]["tier"]
 
@@ -138,14 +138,6 @@ def test_get_cube_downloads_disabled(data_source: _OSI450, tmp_path: Path) -> No
         data_source.get_cube(tmp_path, SICONC, download_missing_data=False)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "The OSI-450 CMORizer names its files '..._OImon_sic_...'; "
-        "'_esmvaltool_cmorizer_format' takes the variable from the file name, "
-        "so nothing is stored for 'siconc' and the download yields no data"
-    ),
-)
 def test_get_cube_downloads_and_formats(
     data_source: _OSI450,
     tmp_path: Path,

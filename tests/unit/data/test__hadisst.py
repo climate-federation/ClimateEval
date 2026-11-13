@@ -95,17 +95,7 @@ def test_get_cube_from_staged_file(
     "var_name",
     [
         "tos",
-        pytest.param(
-            "siconc",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason=(
-                    "The HadISST CMORizer writes the sea-ice concentration as "
-                    "'sic', which is neither stored as nor renamed to 'siconc', "
-                    "so 'siconc' of HadISST cannot be downloaded"
-                ),
-            ),
-        ),
+        "siconc",
     ],
 )
 def test_get_cube_downloads_and_formats(
