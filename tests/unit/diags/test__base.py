@@ -3,8 +3,13 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import ibis
+import ibis.expr.datatypes as dt
+import numpy as np
 import pandas as pd
+from iris.coords import DimCoord
+from iris.cube import Cube
 
+from climateeval import Variable, VerticalLevel
 from climateeval.diags._base import Diagnostic
 from tests._utils import assert_table_equal
 
@@ -89,3 +94,74 @@ def test_remove_superfluous_rows_backfills_missing_variable() -> None:
     assert "chl" in result_df.columns
     assert result_df["chl"].isna().all()
     assert list(result_df["tos"]) == [10.0, 11.0]
+
+
+def test_get_variables_table_describes_the_custom_settings() -> None:
+    diagnostic = _DummyDiagnostic.__new__(_DummyDiagnostic)
+    ta850 = Variable(
+        "ta850",
+        "ta",
+        "mon",
+        vertical_level=VerticalLevel("air_pressure", "hPa", 850.0),
+        ar6_regions_mask=("N.Europe", "Mediterranean"),
+        diagnostic_kwargs={"bins": 4, "bin_range": (250.0, 350.0)},
+        additional_preprocessors={
+            "extract_season": {"season": "djf"},
+            "anomalies": {"period": "full", "standardize": True},
+        },
+    )
+    tas = Variable("tas", "tas", "mon")
+
+    # Duplicates are dropped and the variables are sorted
+    table = diagnostic._get_variables_table([tas, ta850, tas]).to_pandas()
+
+    assert table["id"].tolist() == ["ta850", "tas"]
+    assert table["vertical_level"].tolist() == ["air_pressure = 850.0 hPa", ""]
+    assert table["coordinates"].tolist() == ["time alevel lat lon", "time lat lon"]
+    assert table["ar6_regions_mask"].tolist() == ["N.Europe Mediterranean", ""]
+    assert table["diagnostic_kwargs"].tolist() == [
+        "bins=4 bin_range=(250.0, 350.0)",
+        "",
+    ]
+    assert table["additional_preprocessors"].tolist() == [
+        "extract_season: season=djf anomalies: period=full standardize=True",
+        "",
+    ]
+    assert table["units"].tolist() == ["K", "K"]
+
+
+def test_get_raw_output_table_of_a_time_series() -> None:
+    diagnostic = _DummyDiagnostic.__new__(_DummyDiagnostic)
+    time = DimCoord(
+        [15.5, 45.0],
+        standard_name="time",
+        units="days since 2000-01-01",
+    )
+    cube = Cube(
+        np.array([1.5, 2.5]),
+        standard_name="air_temperature",
+        units="K",
+        dim_coords_and_dims=[(time, 0)],
+    )
+
+    table = diagnostic._get_raw_output_table(
+        cube,
+        variable=Variable("my_tas", "tas", "mon"),
+        data_id="model_M",
+        data_type="other",
+    )
+
+    assert dict(table.schema()) == {
+        "time": dt.Timestamp(scale=6),
+        "my_tas": dt.float32,
+        "data_id": dt.string,
+        "data_type": dt.string,
+    }
+    df = table.to_pandas().sort_values("time")
+    assert df["time"].tolist() == [
+        pd.Timestamp("2000-01-16 12:00"),
+        pd.Timestamp("2000-02-15 00:00"),
+    ]
+    assert df["my_tas"].tolist() == [1.5, 2.5]
+    assert set(df["data_id"]) == {"model_M"}
+    assert set(df["data_type"]) == {"other"}

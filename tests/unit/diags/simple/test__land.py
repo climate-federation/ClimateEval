@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import numpy as np
 import pytest
 from iris.analysis.cartography import area_weights
 from iris.coords import AncillaryVariable, AuxCoord, CellMeasure, DimCoord
 from iris.cube import Cube, CubeList
+from loguru import logger
 
 from climateeval import Variable
 from climateeval._utils import get_prepared_cube
+from climateeval.data import DataSourceInformation
 from climateeval.diags.simple import (
     LandAnnualCycleSpatialDistribution,
     LandMap,
@@ -22,6 +26,9 @@ from climateeval.diags.simple._land import (
     land_total,
 )
 from climateeval.exceptions import MissingDataError
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 GPP_STANDARD_NAME = "gross_primary_productivity_of_biomass_expressed_as_carbon"
 
@@ -566,3 +573,126 @@ def test_land_map_metrics_on_common_mask(
     expected = diagnostic._get_metrics(both_masked, reference)
     for name, value in metrics.items():
         np.testing.assert_allclose(value, expected[name])
+
+
+# ----------------------------------------------------------------------------
+# Diagnostic output
+# ----------------------------------------------------------------------------
+
+#: kg s-1 -> Pg yr-1 (udunits year of 365.242198781 days)
+KG_PER_S_TO_PG_PER_YR = 86400.0 * 365.242198781 / 1e12
+
+
+@pytest.mark.parametrize(
+    ("diagnostic_cls", "coordinate"),
+    [(LandTotalAnnualCycle, "month_number"), (LandTotalTimeSeries, "time")],
+)
+def test_land_total_get_output(
+    diagnostic_cls: type[LandTotalAnnualCycle],
+    coordinate: str,
+) -> None:
+    data, gpp, sftlf, area = _model_data()
+    variable = Variable("gpp", "gpp", "mon")
+    diagnostic = diagnostic_cls(
+        "diagnostic",
+        {variable: SimpleDiagnosticInputData(reference=None)},
+    )
+
+    output = diagnostic.get_output(
+        data,
+        DataSourceInformation(name="Model", category="model"),
+    )
+
+    # The variable is given in kg m-2 s-1, but the totals are in Pg yr-1
+    variables = output.variables.to_pandas()
+    assert variables["id"].tolist() == ["gpp"]
+    assert variables["units"].tolist() == ["Pg yr-1"]
+    assert variables["standard_name"].tolist() == [GPP_STANDARD_NAME]
+    assert output.data_sources.to_pandas()["id"].tolist() == ["model_Model"]
+    assert output.metrics is None
+    assert output.raw_output is not None
+    assert output.raw_output.columns == ("data_id", "data_type", coordinate, "gpp")
+    raw = output.raw_output.to_pandas().sort_values(coordinate)
+    assert set(raw["data_id"]) == {"model_Model"}
+    # Three months of 30 days in a single year
+    expected = _expected_total(gpp, sftlf, area) * KG_PER_S_TO_PG_PER_YR
+    if diagnostic_cls is LandTotalTimeSeries:
+        expected = expected.mean(keepdims=True)
+        assert raw["time"].dt.year.tolist() == [2000]
+    else:
+        assert raw["month_number"].tolist() == [1, 2, 3]
+    np.testing.assert_allclose(raw["gpp"], expected, rtol=1e-6)
+
+
+def test_land_total_get_output_without_land_fraction(
+    log_messages: list[str],
+) -> None:
+    data, *_ = _model_data()
+    variable = Variable("gpp", "gpp", "mon")
+    diagnostic = LandTotalTimeSeries(
+        "diagnostic",
+        {variable: SimpleDiagnosticInputData(reference=None)},
+    )
+
+    output = diagnostic.get_output(
+        CubeList([data[0], data[2]]),
+        DataSourceInformation(name="Model", category="model"),
+    )
+
+    # The data is skipped, but the metadata still reports the output units
+    assert output.raw_output is None
+    assert output.variables.to_pandas()["units"].tolist() == ["Pg yr-1"]
+    assert any(
+        "Land diagnostics need 'sftlf' in the input data" in m for m in log_messages
+    )
+
+
+@pytest.fixture
+def log_messages() -> Iterator[list[str]]:
+    messages: list[str] = []
+    handle = logger.add(lambda message: messages.append(str(message)), level="WARNING")
+    yield messages
+    logger.remove(handle)
+
+
+def test_add_land_supplementaries_replaces_existing() -> None:
+    data, gpp, sftlf, area = _model_data()
+    variable = Variable("gpp", "gpp", "mon")
+    # The cube already carries other (wrong) supplementaries
+    cube = _with_land(
+        get_prepared_cube(data, variable),
+        np.full(sftlf.shape, 100.0),
+        np.ones(area.shape),
+    )
+
+    result = add_land_supplementaries(cube, data, variable)
+
+    assert len(result.ancillary_variables()) == 1
+    assert len(result.cell_measures()) == 1
+    np.testing.assert_allclose(
+        result.ancillary_variable("land_area_fraction").data,
+        sftlf,
+    )
+    np.testing.assert_allclose(result.cell_measure("cell_area").data, area)
+    np.testing.assert_allclose(
+        land_total(result).data,
+        _expected_total(gpp, sftlf, area),
+        rtol=1e-12,
+    )
+    # The input cube is not modified
+    np.testing.assert_allclose(cube.cell_measure("cell_area").data, 1.0)
+
+
+def test_land_regrid_unstructured_without_bounds_fails() -> None:
+    lat, lon = _grid(30.0, 30.0)
+    gpp, sftlf = _random_land(lat, lon, ntime=1)
+    regular = _gpp_cube(gpp, lat, lon)
+    cube = _to_unstructured(_with_land(regular, sftlf, area_weights(regular[0])))
+    cube.coord("latitude").bounds = None
+
+    msg = (
+        r"Conservative regridding of the unstructured grid of .* needs latitude "
+        r"and longitude bounds"
+    )
+    with pytest.raises(ValueError, match=msg):
+        land_regrid(cube, "20x20")
