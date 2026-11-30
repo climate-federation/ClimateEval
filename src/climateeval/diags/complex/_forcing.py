@@ -29,8 +29,6 @@ if TYPE_CHECKING:
 
     from climateeval.data import ComplexDataSource
 
-logger = logger.opt(colors=True)
-
 _TOA_VARIABLES: tuple[Variable, ...] = (
     Variable("rsdt", "rsdt", "mon"),
     Variable("rsut", "rsut", "mon"),

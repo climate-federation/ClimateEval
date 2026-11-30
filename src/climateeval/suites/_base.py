@@ -30,8 +30,6 @@ if TYPE_CHECKING:
     from climateeval._provenance import FingerprintMethod
     from climateeval.data import DataSourceInformation
 
-logger = logger.opt(colors=True)
-
 
 def resolve_suite_definition_file(suite_definition_file: str | Path) -> Path:
     """Resolve a shipped suite name or a path to the suite YAML file."""

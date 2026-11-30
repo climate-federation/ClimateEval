@@ -47,8 +47,6 @@ if TYPE_CHECKING:
 
     from climateeval.data import ComplexDataSource, DataSource
 
-logger = logger.opt(colors=True)
-
 MONTHS_PER_YEAR = 12
 """Number of calendar months, i.e. the length of a monthly climatology."""
 

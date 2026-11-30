@@ -55,8 +55,6 @@ if TYPE_CHECKING:
     from iris.coords import Coord
     from iris.cube import Cube
 
-logger = logger.opt(colors=True)
-
 #: Calendars that are the *same* calendar for any date after the Julian ->
 #: Gregorian transition. ``cf_units`` already treats ``gregorian`` as a synonym
 #: of ``standard``; ``proleptic_gregorian`` differs from them only before 1582.

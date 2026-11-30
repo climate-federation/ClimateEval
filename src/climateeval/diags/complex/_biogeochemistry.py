@@ -42,8 +42,6 @@ if TYPE_CHECKING:
 
     from climateeval.data import ComplexDataSource, DataSource
 
-logger = logger.opt(colors=True)
-
 MONTHS_PER_YEAR = 12
 
 #: Basin boxes ``(lat_min, lat_max, lon_min, lon_max)`` of the paper

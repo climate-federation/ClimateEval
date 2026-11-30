@@ -21,8 +21,6 @@ if TYPE_CHECKING:
     from iris.cube import CubeList
     from xarray import Dataset
 
-logger = logger.opt(colors=True)
-
 _DASHED_CLOCK_TIME_UNITS = re.compile(
     r"^(?P<unit>\w+ since \d{1,4}-\d{1,2}-\d{1,2})-(\d{1,2})-(\d{1,2})-(\d{1,2})$",
 )

@@ -42,8 +42,6 @@ from climateeval.diags.complex._scalar import calendar_years_and_months
 if TYPE_CHECKING:
     from climateeval.data import ComplexDataSource
 
-logger = logger.opt(colors=True)
-
 _TIME_CHUNK = 60
 """Number of months processed at once (bounds the memory of the profiles)."""
 

@@ -7,12 +7,9 @@ from typing import TYPE_CHECKING, Literal
 import ibis
 import iris
 import numpy as np
-from loguru import logger
 
 if TYPE_CHECKING:
     from iris.cube import Cube
-
-logger = logger.opt(colors=True)
 
 DataTypeValue = Literal["to_benchmark", "reference", "other"]
 """Allowed values for data type."""
