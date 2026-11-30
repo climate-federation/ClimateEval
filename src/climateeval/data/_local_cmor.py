@@ -78,8 +78,6 @@ if TYPE_CHECKING:
 
     from climateeval import Variable
 
-logger = logger.opt(colors=True)
-
 
 class LocalCMORDataSource(DataSource):
     """Manage CMOR-compliant data staged in a local directory.

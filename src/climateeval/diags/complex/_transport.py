@@ -33,9 +33,6 @@ if TYPE_CHECKING:
 
     from xarray import Dataset
 
-
-logger = logger.opt(colors=True)
-
 EARTH_RADIUS_M = 6.371e6
 
 

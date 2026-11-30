@@ -29,8 +29,6 @@ if TYPE_CHECKING:
 if TYPE_CHECKING:
     from climateeval.data import DataSourceInformation
 
-logger = logger.opt(colors=True)
-
 
 _DEFAULT_DATA_ROOT_DIR: Path = Path.home() / ".climateeval" / "data"
 

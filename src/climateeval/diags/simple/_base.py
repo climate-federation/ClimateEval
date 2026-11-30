@@ -38,9 +38,6 @@ if TYPE_CHECKING:
     from climateeval.data import DataSource, DataSourceInformation
 
 
-logger = logger.opt(colors=True)
-
-
 @dataclass(frozen=True, kw_only=True)
 class _IntermediateDiagnosticOutput:
     """Manage intermediate diagnostic output."""

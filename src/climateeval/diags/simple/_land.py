@@ -36,7 +36,6 @@ from iris.exceptions import ConstraintMismatchError
 from iris.mesh import MeshXY
 from iris.util import broadcast_to_shape
 from iris.warnings import IrisUserWarning
-from loguru import logger
 
 from climateeval import Coordinate, Variable
 from climateeval._config import setup_esmvaltool_config_and_logging
@@ -51,8 +50,6 @@ if TYPE_CHECKING:
     import pandas as pd
     from iris.cube import Cube, CubeList
     from xarray import Dataset
-
-logger = logger.opt(colors=True)
 
 LAND_FRACTION = "land_area_fraction"
 CELL_AREA = "cell_area"

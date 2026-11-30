@@ -34,8 +34,6 @@ if TYPE_CHECKING:
 
     from iris.cube import Cube, CubeList
 
-logger = logger.opt(colors=True)
-
 Status = Literal["pass", "warn", "fail"]
 
 _STATUS_ORDER: dict[str, int] = {"pass": 0, "warn": 1, "fail": 2}

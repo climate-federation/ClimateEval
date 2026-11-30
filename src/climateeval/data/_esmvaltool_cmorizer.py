@@ -21,9 +21,6 @@ if TYPE_CHECKING:
     from collections.abc import Generator
 
 
-logger = logger.opt(colors=True)
-
-
 class ESMValToolCMORizerDataSource(DataSource):
     """Manage ESMValTool CMORizer data source."""
 

@@ -29,8 +29,6 @@ if TYPE_CHECKING:
 
     from climateeval.data import ComplexDataSource
 
-logger = logger.opt(colors=True)
-
 EARTH_ANGULAR_VELOCITY = 7.292e-5
 """Angular velocity of the Earth's rotation, Omega (rad s-1)."""
 

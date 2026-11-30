@@ -59,8 +59,6 @@ if TYPE_CHECKING:
 
     from climateeval import Variable
 
-logger = logger.opt(colors=True)
-
 
 class ORAS5(DataSource):
     """Manage ORAS5 data."""

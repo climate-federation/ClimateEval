@@ -36,8 +36,6 @@ if TYPE_CHECKING:
 
     from xarray import Dataset
 
-logger = logger.opt(colors=True)
-
 
 class _ForcedResponseDiagnostic(ComplexDiagnostic):
     """Manage forced-response diagnostics.

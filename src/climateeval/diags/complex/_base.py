@@ -25,8 +25,6 @@ if TYPE_CHECKING:
     from climateeval.data import DataSourceInformation
     from climateeval.diags._utils import DataTypeValue
 
-logger = logger.opt(colors=True)
-
 
 class ComplexDiagnostic(Diagnostic):
     """Manage complex diagnostics."""

@@ -6,6 +6,7 @@ import ibis
 import pandas as pd
 
 from climateeval.diags._base import Diagnostic
+from climateeval.exceptions import MissingDataError
 from tests._utils import assert_table_equal
 
 if TYPE_CHECKING:
@@ -89,3 +90,20 @@ def test_remove_superfluous_rows_backfills_missing_variable() -> None:
     assert "chl" in result_df.columns
     assert result_df["chl"].isna().all()
     assert list(result_df["tos"]) == [10.0, 11.0]
+
+
+def test_handle_missing_data_allows_angle_brackets_in_exception() -> None:
+    """Logging a MissingDataError containing ``<tag>`` placeholders must not crash.
+
+    Regression test: ``logger.opt(colors=True)`` causes loguru to parse
+    ``<data_root>`` and similar placeholders in exception messages as color
+    directives and raise ``ValueError``.
+    """
+    diagnostic = _DummyDiagnostic.__new__(_DummyDiagnostic)
+    diagnostic._fail_on_missing_data = False
+    exc = MissingDataError(
+        "Stage the bundle under "
+        "<data_root>/observation_RSS-TPW/<frequency>/<var_name>/*.nc",
+    )
+
+    diagnostic._handle_missing_data("observation_RSS-TPW", (), exc)

@@ -25,9 +25,6 @@ if TYPE_CHECKING:
     from climateeval.data._utils import DataSourceInformation
 
 
-logger = logger.opt(colors=True)
-
-
 def _paths_within_timerange(paths: list[Path], timerange: str | None) -> list[Path]:
     """Reduce staged files to those overlapping ``timerange``.
 
