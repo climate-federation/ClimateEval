@@ -5,9 +5,6 @@ from __future__ import annotations
 from typing import Literal
 
 import ibis
-from loguru import logger
-
-logger = logger.opt(colors=True)
 
 DataTypeValue = Literal["to_benchmark", "reference", "other"]
 """Allowed values for data type."""

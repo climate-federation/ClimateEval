@@ -5,10 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from loguru import logger
-
-logger = logger.opt(colors=True)
-
 
 def facet_to_str(facet_value: Any) -> str:
     """Convert a facet value to a string.

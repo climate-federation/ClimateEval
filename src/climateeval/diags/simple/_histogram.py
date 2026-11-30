@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Literal
 
 from esmvalcore.preprocessor import histogram, regrid
-from loguru import logger
 
 from climateeval._config import setup_esmvaltool_config_and_logging
 from climateeval.diags._utils import union
@@ -17,9 +16,6 @@ if TYPE_CHECKING:
     from iris.cube import Cube
 
     from climateeval import Variable
-
-
-logger = logger.opt(colors=True)
 
 
 class Histogram(SimpleDiagnostic):

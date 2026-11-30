@@ -34,8 +34,6 @@ if TYPE_CHECKING:
 
     from climateeval import Variable
 
-logger = logger.opt(colors=True)
-
 
 class RAPID(DataSource):
     """Manage RAPID AMOC data."""

@@ -41,8 +41,6 @@ if TYPE_CHECKING:
 
     from climateeval import Coordinate, Variable, VerticalLevel
 
-logger = logger.opt(colors=True)
-
 
 def check_coordinates(cube: Cube, expected_coordinates: Iterable[Coordinate]) -> Cube:
     """Check coordinates of data and unify coordinate names."""

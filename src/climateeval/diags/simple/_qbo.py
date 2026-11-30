@@ -31,8 +31,6 @@ if TYPE_CHECKING:
 
     from climateeval import Variable
 
-logger = logger.opt(colors=True)
-
 # Stratospheric pressure levels: 100 → 1 hPa (in Pa)
 _QBO_PLEV_LEVELS: list[float] = [
     10000.0,  # 100 hPa

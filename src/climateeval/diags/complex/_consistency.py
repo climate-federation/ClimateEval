@@ -44,8 +44,6 @@ if TYPE_CHECKING:
 
     from climateeval.data import ComplexDataSource, DataSource
 
-logger = logger.opt(colors=True)
-
 _MIN_COLUMN_LEVELS = 2
 """Fewest common pressure levels a column integral needs."""
 

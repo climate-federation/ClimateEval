@@ -20,9 +20,6 @@ if TYPE_CHECKING:
     from importlib.resources.abc import Traversable
 
 
-logger = logger.opt(colors=True)
-
-
 @dataclass(frozen=True, order=True)
 class VerticalLevel:
     """Manage vertical levels."""
