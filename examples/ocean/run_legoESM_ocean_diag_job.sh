@@ -8,7 +8,6 @@
 # of each run is also copied to <run folder>/job.log, see below.
 #SBATCH --output=/work/bb1596/a270254/ClimateEval/examples/ocean/ocean_results/logs/legoesm_ocean_diag_%j.out
 #SBATCH --mail-type=END,FAIL
-#SBATCH --mail-user=mareike.mammes@uni-tuebingen.de
 #
 # Runs the ClimateEval ocean diagnostics on the legoESM OMIP run
 # (run_legoESM_ocean_diag.py). The model file, year mapping and calendar are

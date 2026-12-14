@@ -6,7 +6,6 @@
 #SBATCH --account=bb1596
 #SBATCH --output=/work/bb1596/a270254/ClimateEval/examples/ocean/ocean_results/test_jans_branch/ocean_diag_%j.out
 #SBATCH --mail-type=END,FAIL
-#SBATCH --mail-user=mareike.mammes@uni-tuebingen.de
 #
 # Template for running the ocean/sea-ice diagnostics on DKRZ Levante.
 # Use the `compute` partition (exclusive node): the `shared` partition's
