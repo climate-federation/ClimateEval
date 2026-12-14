@@ -16,7 +16,8 @@ import xarray as xr
 from iris.cube import CubeList
 from ncdata.iris_xarray import cubes_from_xarray
 
-LEGOESM_FILE = "/scratch/a/a270254/out/test_OMIP/legoesm_omip_y6-15.nc"
+# Copy on /work (the original on /scratch is deleted automatically after a while).
+LEGOESM_FILE = "/work/bb1596/a270254/out/test_OMIP/legoesm_omip_y6-15.nc"
 
 # Calendar year assigned to OMIP model year 1. The references are selected by
 # real dates, so the model years (0006-0015 in the file) are relabelled onto

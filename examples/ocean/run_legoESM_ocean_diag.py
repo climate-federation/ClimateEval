@@ -36,6 +36,9 @@ from legoesm_loader import LEGOESM_FILE, load_legoesm
 DATA_ROOT = os.environ.get("CLIMATEEVAL_DATA_ROOT", "./climateeval_input")
 # Where to write the result databases and the report.
 RESULTS_DIR = Path(os.environ.get("CLIMATEEVAL_RESULTS_DIR", "./results"))
+# Local copies of the shipped suites with WOA as the salinity reference
+# (see the "LOCAL CHANGE" entries in these files); same as the OMIP-2 runs.
+SUITES_DIR = Path(__file__).resolve().parent / "suites"
 
 # ORAS5 (SSS, SSH, mixed-layer depth, 3-D salinity) lives outside the staged
 # tree; these are the shared Levante copies.
@@ -69,14 +72,16 @@ TIMERANGE = "19950101/20041231"
 
 RUNS = (
     (
-        "Tier2_ocean_3d",
+        str(SUITES_DIR / "Tier2_ocean_3d_woa.yml"),
         (("so", "Omon"), ("thetao", "Omon")),
         TIMERANGE,
         "ocean_3d.ddb",
     ),
     (
-        "Tier2_ocean_2d",
-        (("zos", "Omon"), ("tos", "Omon"), ("sos", "Omon")),
+        str(SUITES_DIR / "Tier2_ocean_2d_woa.yml"),
+        # 3-D `so` gives the surface salinity compared with WOA (map, zonal
+        # mean); 2-D `sos` is only used for the salinity trend map (ORAS5).
+        (("zos", "Omon"), ("tos", "Omon"), ("so", "Omon"), ("sos", "Omon")),
         TIMERANGE,
         "ocean_2d.ddb",
     ),

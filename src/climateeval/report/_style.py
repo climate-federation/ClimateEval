@@ -84,6 +84,16 @@ _VAR_COLORSCALE: dict[str, str] = {
     "ua800": "PuOr",
     # Sea-ice concentration (ICONEval sea_ice_maps: Blues_r)
     "siconc": "Blues_r",
+    # Ocean absolute fields (sequential, cmocean)
+    "tos": "thermal",
+    "thetao": "thermal",
+    "sos": "haline",
+    "so": "haline",
+    # Ocean trends; exact ids win over the base-variable fallback
+    "tos_trend": "thermal",
+    "sos_trend": "haline",
+    # Gradient magnitude (non-negative -> sequential)
+    "ssh_gradient": "Viridis",
 }
 
 # Variables whose fields should be displayed with a symmetric range around zero
@@ -105,6 +115,10 @@ _DIVERGING_VARS: set[str] = {
 # to _DEFAULT_BIAS_COLORSCALE otherwise.
 _VAR_BIAS_COLORSCALE: dict[str, str] = {
     "pr": "BrBG",  # ICONEval basics_maps uses BrBG for precipitation bias
+    "sos": "curl",
+    "so": "curl",
+    "tos": "balance",
+    "thetao": "balance",
 }
 
 _DEFAULT_COLORSCALE = "RdBu_r"
