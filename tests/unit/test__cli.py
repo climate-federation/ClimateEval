@@ -27,7 +27,7 @@ def test_help_exits_cleanly() -> None:
     assert excinfo.value.code == 0
 
 
-@pytest.mark.parametrize("command", ["benchmark", "check", "report"])
+@pytest.mark.parametrize("command", ["benchmark", "check", "report", "verify"])
 def test_subcommand_help(command: str) -> None:
     with pytest.raises(SystemExit) as excinfo:
         main([command, "--help"])

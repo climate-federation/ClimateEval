@@ -148,7 +148,8 @@ def _existing_model_ids(db_path: Path) -> set[str]:
     try:
         conn = ibis.duckdb.connect(db_path, read_only=True)
         dbs = [d for d in conn.list_databases() if d.lower() not in
-               {"main", "memory", "information_schema", "temp", "system", "pg_catalog"}]
+               {"main", "memory", "information_schema", "temp", "system", "pg_catalog",
+                "climateeval_provenance"}]
         if not dbs:
             return set()
         # Any diagnostic's data_sources table will do

@@ -48,6 +48,7 @@ from iris.cube import CubeList
 from loguru import logger
 
 from climateeval._config import setup_esmvaltool_config_and_logging
+from climateeval._provenance import record_inputs
 from climateeval._utils import get_prepared_cube, load_cubes
 from climateeval._variable import VARIABLES
 from climateeval.data._base import DataSource
@@ -186,10 +187,9 @@ class ORAS5(DataSource):
 
     def _add_grid_bounds(self, cube: Cube, variable: Variable) -> None:
         """Attach horizontal cell bounds from the ORAS5 grid (mesh) file."""
-        grid = iris.load_cube(
-            str(self._get_grid_path(variable)),
-            NameConstraint(var_name="cell_area"),
-        )
+        grid_path = self._get_grid_path(variable)
+        grid = iris.load_cube(str(grid_path), NameConstraint(var_name="cell_area"))
+        record_inputs(grid_path)
         for coord_name in ("latitude", "longitude"):
             # Grid bounds are stored as (x, y, 4); the data is (..., y, x), so
             # transpose the first two axes to match.
