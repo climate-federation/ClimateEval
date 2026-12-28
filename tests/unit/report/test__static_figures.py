@@ -15,6 +15,7 @@ from climateeval.report._static_figures import (
     build_static_histogram_figures,
     build_static_hovmoller_figures,
     build_static_map_figures,
+    build_static_map_sheet,
     build_static_portrait_figure,
     build_static_qbo_figures,
     build_static_timeseries_figures,
@@ -458,8 +459,6 @@ def _sheet_df() -> pd.DataFrame:
 
 
 def test_map_sheet_uses_display_names_without_touching_ids() -> None:
-    from climateeval.report._static_figures import build_static_map_sheet
-
     data_df = _sheet_df()
     fig = build_static_map_sheet(
         data_df,
@@ -478,8 +477,6 @@ def test_map_sheet_uses_display_names_without_touching_ids() -> None:
 
 
 def test_map_sheet_refuses_rows_with_different_models() -> None:
-    from climateeval.report._static_figures import build_static_map_sheet
-
     data_df = _sheet_df()
     # Give "pr" a second model so the two rows disagree on whose data is drawn.
     other = data_df[data_df["data_id"] == "MODEL"].copy()
