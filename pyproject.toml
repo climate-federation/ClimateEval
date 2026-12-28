@@ -1,6 +1,6 @@
 [project]
 name = "climateeval"
-version = "0.0.1"
+version = "0.1.0"
 description = "Framework for evaluating and benchmarking Earth System Model output"
 authors = [
     {name = "Manuel Schlund", email = "manuel.schlund@dlr.de"},
