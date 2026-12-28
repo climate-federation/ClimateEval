@@ -1,6 +1,7 @@
 cff-version: 1.2.0
 message: "If you use ClimateEval, please cite it using the metadata below."
 title: "ClimateEval"
+version: 0.0.1
 abstract: >-
   A community diagnostic repository for the evaluation of Earth System Models
   during model development.

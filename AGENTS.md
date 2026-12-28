@@ -66,6 +66,7 @@ src/climateeval/              # the package
 examples/                     # curated, runnable examples (quickstart, legoesm, ocean)
 scripts/                      # experimental, machine-specific drivers (NOT linted; see scripts/README.md)
 docs/                         # user documentation (plain Markdown)
+Dockerfile, docker/           # container image (entry point, smoke test); see docs/installation.md
 tests/                        # unit/ + integration/ + sample_data/
 ```
 
