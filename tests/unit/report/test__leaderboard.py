@@ -712,6 +712,16 @@ def test_scoreboard_grows_with_the_number_of_datasets() -> None:
     assert fig.layout.height == 220 + 24 * 10
 
 
+@pytest.mark.parametrize(("n_variables", "labelled"), [(5, True), (40, False)])
+def test_scoreboard_numbers_only_if_they_fit(n_variables: int, labelled: bool) -> None:
+    table = metrics_table(
+        [(d, f"v{i}", i + 1.0) for d in ("A", "B") for i in range(n_variables)],
+    )
+    fig = build_scoreboard_figure({"Tier 2": {"map": table}})
+    assert fig is not None
+    assert bool(fig.data[0].texttemplate) is labelled
+
+
 def test_scoreboard_single_dataset_shows_raw_metric() -> None:
     table = metrics_table([("A", "x", 1.0), ("A", "y", 10.0)])
     roles = {"A": {"role": "to_benchmark", "name": "A"}}

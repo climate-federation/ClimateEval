@@ -340,6 +340,10 @@ def _render_detail_table(
     )
 
 
+#: Scoreboards with more columns show the colours only.
+_MAX_LABELLED_COLUMNS = 30
+
+
 def build_scoreboard_figure(
     all_metrics: dict[str, dict[str, pd.DataFrame]],
     metric: Literal["weighted_emd", "weighted_rmse"] = "weighted_emd",
@@ -463,7 +467,8 @@ def build_scoreboard_figure(
             y=y_labels,
             **heatmap_kwargs,
             text=text_annots,
-            texttemplate="%{text}",
+            # The numbers of many narrow cells would overlap (they are on hover)
+            texttemplate="%{text}" if len(x_labels) <= _MAX_LABELLED_COLUMNS else "",
             textfont={"size": 9},
             hovertemplate=hover_tmpl,
             colorbar={
