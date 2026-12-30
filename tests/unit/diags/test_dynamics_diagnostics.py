@@ -185,6 +185,18 @@ def test_banded_pattern_correlation_is_centred_and_nan_aware() -> None:
     assert banded_pattern_correlation(over_land, masked, lats) == pytest.approx(1.0)
 
 
+def test_banded_pattern_correlation_needs_three_valid_pairs() -> None:
+    lats = np.array([-10.0, 0.0, 10.0])
+    field = np.array([[1.0, 2.0], [3.0, 5.0], [8.0, 13.0]])
+    other = field.copy()
+    other[1:] = np.nan  # two valid pairs are left
+    assert np.isnan(banded_pattern_correlation(field, other, lats))
+    # ... and so are they if the band holds a single row
+    assert np.isnan(banded_pattern_correlation(field, field, lats, band=(-5.0, 5.0)))
+    other[1, 0] = 3.0  # a third pair
+    assert banded_pattern_correlation(field, other, lats) == pytest.approx(1.0)
+
+
 def test_banded_pattern_correlation_spans_both_hemispheres() -> None:
     lats = np.linspace(-80.0, 80.0, 41)
     rng = np.random.default_rng(14)

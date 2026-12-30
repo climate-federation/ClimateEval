@@ -12,7 +12,6 @@ from climateeval.data import (
     CMIP6AmipAllMembers,
     CMIP6AmipHistAllMembers,
     CMIP6AmipP4KR1I1P1F1,
-    CMIP6DataSourceGenerator,
     CMIP6HistoricalAllMembers,
     CMIP6HistoricalR1I1P1F1,
     CMIP6HistoricalSSP245,
@@ -23,6 +22,8 @@ from climateeval.data import (
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+
+    from climateeval.data import CMIP6DataSourceGenerator
 
 
 class MockDataset:

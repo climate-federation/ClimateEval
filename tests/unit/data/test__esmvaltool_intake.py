@@ -2,9 +2,16 @@ from __future__ import annotations
 
 import contextlib
 import re
+from copy import deepcopy
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
+import intake_esgf
+import numpy as np
 import pytest
+from esmvalcore.config import CFG
+from iris.coords import AncillaryVariable
+from loguru import logger
 
 import climateeval.data._esmvaltool_intake
 from climateeval import Variable
@@ -13,12 +20,17 @@ from climateeval.data import (
     DataSourceInformation,
     ESMValToolIntakeDataSource,
 )
-from climateeval.data._esmvaltool_intake import filter_intake_data_sources
+from climateeval.data._esmvaltool_intake import (
+    ESMValToolIntakeDataSourceGenerator,
+    _get_esmvaltool_intake_data_sources,
+    _setup_esmvaltool_intake_data_source,
+    filter_intake_data_sources,
+)
+from climateeval.exceptions import DownloadError
 from tests.sample_data.create_sample_data_sources import get_simple_2d_cube
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
-    from pathlib import Path
 
     from iris.cube import Cube
 
@@ -233,6 +245,9 @@ class _FakeDataset:
 
     instances: ClassVar[list[_FakeDataset]] = []
 
+    #: Supplementary variables "found" for the dataset.
+    found_supplementaries: ClassVar[tuple[str, ...]] = ("sftlf", "areacella")
+
     def __init__(self, **facets: Any) -> None:
         self.facets = facets
         self.supplementaries: list[dict[str, Any]] = []
@@ -245,7 +260,18 @@ class _FakeDataset:
         yield self
 
     def load(self) -> Cube:
-        return get_simple_2d_cube(var_name=self.facets["short_name"], units="1")
+        cube = get_simple_2d_cube(var_name=self.facets["short_name"], units="1")
+        if "sftlf" in self.found_supplementaries:
+            cube.add_ancillary_variable(
+                AncillaryVariable(
+                    np.full(cube.shape[1:], 100.0),
+                    standard_name="land_area_fraction",
+                    var_name="sftlf",
+                    units="%",
+                ),
+                (1, 2),
+            )
+        return cube
 
 
 class _CESM2(ESMValToolIntakeDataSource):
@@ -292,3 +318,243 @@ def test_download_land_supplementaries(
         assert supplementary["mip"] == "fx"
         assert supplementary["exp"] == supplementary["ensemble"] == "*"
     assert path.exists()
+
+
+def test_download_land_variable_without_land_fraction_not_stored(
+    tmp_path: Path,
+    fake_dataset: type[_FakeDataset],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(fake_dataset, "found_supplementaries", ("areacella",))
+
+    with pytest.raises(DownloadError, match=r"No land fraction \(sftlf\)"):
+        _CESM2().download(Variable("gpp", "gpp", "mon"), tmp_path)
+
+    # Nothing is cached, so a later run searches for the land fraction again
+    assert not list(tmp_path.rglob("*.nc"))
+
+
+def test_download_non_land_variable_needs_no_land_fraction(
+    tmp_path: Path,
+    fake_dataset: type[_FakeDataset],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(fake_dataset, "found_supplementaries", ())
+
+    (path,) = _CESM2().download(Variable("tas", "tas", "mon"), tmp_path)
+
+    assert path.exists()
+
+
+# ----------------------------------------------------------------------------
+# Intake-ESGF configuration used for downloads
+# ----------------------------------------------------------------------------
+
+
+def test_get_esmvaltool_intake_data_sources() -> None:
+    data_sources = _get_esmvaltool_intake_data_sources()
+
+    assert set(data_sources) == {"CMIP6", "CMIP5", "CMIP3", "obs4MIPs"}
+    for data_source_config in data_sources.values():
+        for data_source in data_source_config["data"].values():
+            assert data_source["type"] == (
+                "esmvalcore.io.intake_esgf.IntakeESGFDataSource"
+            )
+    # The facets ClimateEval reads from the discovered data sets are mapped
+    cmip6_facets = data_sources["CMIP6"]["data"]["intake-esgf"]["facets"]
+    assert cmip6_facets["dataset"] == "source_id"
+    assert cmip6_facets["exp"] == "experiment_id"
+    assert cmip6_facets["ensemble"] == "member_id"
+    assert cmip6_facets["institute"] == "institution_id"
+    assert cmip6_facets["short_name"] == "variable_id"
+    assert cmip6_facets["mip"] == "table_id"
+
+
+def test_setup_esmvaltool_intake_data_source(tmp_path: Path) -> None:
+    """Downloads only use Intake-ESGF and the given cache, and only temporarily."""
+    cache_dir = tmp_path / "cache"
+    expected = _get_esmvaltool_intake_data_sources()
+    projects_before = deepcopy(dict(CFG["projects"]))
+    local_cache_before = list(intake_esgf.conf["local_cache"])
+    esg_dataroot_before = list(intake_esgf.conf["esg_dataroot"])
+
+    with _setup_esmvaltool_intake_data_source(cache_dir):
+        assert intake_esgf.conf["local_cache"] == [cache_dir]
+        assert intake_esgf.conf["esg_dataroot"] == []
+        assert all(intake_esgf.conf["globus_indices"].values())
+        assert all(intake_esgf.conf["solr_indices"].values())
+        for project, data_source_config in expected.items():
+            assert CFG["projects"][project]["data"] == data_source_config["data"]
+
+    assert dict(CFG["projects"]) == projects_before
+    assert intake_esgf.conf["local_cache"] == local_cache_before
+    assert intake_esgf.conf["esg_dataroot"] == esg_dataroot_before
+
+
+# ----------------------------------------------------------------------------
+# Generator: discovery of local data sets
+# ----------------------------------------------------------------------------
+
+
+class _DiscoveringDataset:
+    """Discover data sets only if the configured output directory is right.
+
+    This stands in for a search that needs the data sources of the user
+    configuration: it fails with any other configuration.
+
+    """
+
+    instances: ClassVar[list[_DiscoveringDataset]] = []
+
+    #: Output directory of the configuration the search works with (`None`:
+    #: it never works).
+    working_output_dir: ClassVar[Path | None] = None
+
+    found: ClassVar[tuple[dict[str, Any], ...]] = (
+        {
+            "dataset": "CESM2",
+            "project": "CMIP6",
+            "institute": "NCAR",
+            "exp": "historical",
+            "ensemble": "r1i1p1f1",
+        },
+        {
+            "dataset": "MPI-ESM1-2-LR",
+            "project": "CMIP6",
+            "institute": ["MPI-M", "AWI"],
+            "exp": ["historical", "ssp245"],
+            "ensemble": "r2i1p1f1",
+        },
+    )
+
+    def __init__(self, **facets: Any) -> None:
+        self.facets = facets
+        self.searched_with: list[Path] = []
+        self.instances.append(self)
+
+    def from_files(self) -> Iterator[_DiscoveringDataset]:
+        output_dir = Path(CFG["output_dir"])
+        self.searched_with.append(output_dir)
+        if output_dir != self.working_output_dir:
+            msg = f"no data sources configured ({output_dir.name})"
+            raise RuntimeError(msg)
+        for found_facets in self.found:
+            yield type(self)(**{**self.facets, **found_facets})
+
+
+class _Generator(ESMValToolIntakeDataSourceGenerator):
+    esmvaltool_dataset_facets: ClassVar[dict[str, Any]] = {
+        "project": "CMIP6",
+        "exp": "historical",
+        "dataset": "*",
+    }
+
+    def _get_references(self, **facets: Any) -> tuple[str, ...]:
+        return (f"https://example.org/{facets['dataset']}",)
+
+
+@pytest.fixture
+def user_output_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Give the "user" a configuration and fake the search for data sets."""
+    home = tmp_path / "home"
+    config_dir = home / ".config" / "esmvaltool"
+    config_dir.mkdir(parents=True)
+    output_dir = tmp_path / "user_output"
+    (config_dir / "config.yml").write_text(
+        f"output_dir: {output_dir}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(climateeval.data._esmvaltool_intake.Path, "home", lambda: home)
+    monkeypatch.setattr(_DiscoveringDataset, "instances", [])
+    monkeypatch.setattr(
+        climateeval.data._esmvaltool_intake,
+        "Dataset",
+        _DiscoveringDataset,
+    )
+    return output_dir
+
+
+def test_generate(
+    tmp_path: Path,
+    user_output_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ambient_output_dir = tmp_path / "ambient_output"
+    monkeypatch.setattr(_DiscoveringDataset, "working_output_dir", ambient_output_dir)
+
+    with CFG.context(output_dir=ambient_output_dir):
+        data_sources = list(_Generator().generate(Variable("my_tas", "tas", "mon")))
+
+    # The search uses the facets of the generator and those of the variable
+    search = _DiscoveringDataset.instances[0]
+    assert search.facets == {
+        "project": "CMIP6",
+        "exp": "historical",
+        "dataset": "*",
+        "mip": "Amon",
+        "short_name": "tas",
+        "frequency": "mon",
+    }
+    # The ambient configuration works, so the user's is not needed
+    assert search.searched_with == [ambient_output_dir]
+    assert user_output_dir not in search.searched_with
+
+    assert [d.id for d in data_sources] == [
+        "CMIP6_CESM2_historical_r1i1p1f1",
+        "CMIP6_MPI-ESM1-2-LR_historical-ssp245_r2i1p1f1",
+    ]
+    assert [type(d).__name__ for d in data_sources] == ["_GeneratorDataSource"] * 2
+    assert data_sources[0].information == DataSourceInformation(
+        name="CESM2",
+        category="CMIP6",
+        institute="NCAR",
+        exp="historical",
+        variant="r1i1p1f1",
+        references=("https://example.org/CESM2",),
+    )
+    assert data_sources[1].information.institute == "MPI-M-AWI"
+    assert data_sources[1].esmvaltool_dataset_facets["exp"] == ["historical", "ssp245"]
+    assert data_sources[1].esmvaltool_dataset_facets["short_name"] == "tas"
+
+
+def test_generate_retries_with_user_config(
+    tmp_path: Path,
+    user_output_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A reset ambient configuration (no data sources) is not the last word."""
+    ambient_output_dir = tmp_path / "ambient_output"
+    monkeypatch.setattr(_DiscoveringDataset, "working_output_dir", user_output_dir)
+
+    with CFG.context(output_dir=ambient_output_dir):
+        data_sources = list(_Generator().generate(Variable("tas", "tas", "mon")))
+        # The user configuration is only used for the search
+        assert Path(CFG["output_dir"]) == ambient_output_dir
+
+    searched_with = [
+        output_dir
+        for dataset in _DiscoveringDataset.instances
+        for output_dir in dataset.searched_with
+    ]
+    assert searched_with == [ambient_output_dir, user_output_dir]
+    assert [d.name for d in data_sources] == ["CESM2", "MPI-ESM1-2-LR"]
+
+
+def test_generate_without_discoverable_data_warns(
+    tmp_path: Path,
+    user_output_dir: Path,
+) -> None:
+    messages: list[str] = []
+    handle = logger.add(lambda message: messages.append(str(message)), level="WARNING")
+    try:
+        with CFG.context(output_dir=tmp_path / "ambient_output"):
+            data_sources = list(_Generator().generate(Variable("tas", "tas", "mon")))
+    finally:
+        logger.remove(handle)
+
+    assert data_sources == []
+    (message,) = messages
+    assert (
+        "Could not discover local datasets for Variable(id='tas') (_Generator): "
+        f"no data sources configured ({user_output_dir.name})"
+    ) in message

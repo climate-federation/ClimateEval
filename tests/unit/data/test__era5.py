@@ -1,14 +1,15 @@
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any
 
 import iris
 import numpy as np
 import pytest
-from iris.coords import DimCoord
+from iris.coords import AuxCoord, DimCoord
 from iris.cube import Cube
 
-from climateeval import Variable
+from climateeval import Coordinate, Variable
 from climateeval.data import (
     DataSourceInformation,
     ERA5Daily,
@@ -162,6 +163,32 @@ def test_download_unsupported_variable(data_source: ERA5, tmp_path: Path) -> Non
         data_source.download(variable, tmp_path)
 
 
+def test_download_unsupported_dimensions(
+    data_source: ERA5,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only 3D (surface) and 4D (pressure level) fields can be requested."""
+
+    def no_client() -> None:
+        msg = "the CDS must not be contacted"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr("climateeval.data._era5.cdsapi.Client", no_client)
+    variable = Variable(
+        "tas",
+        "tas",
+        "mon",
+        coordinates=(Coordinate("lat"), Coordinate("lon")),
+    )
+
+    msg = "2D data (variable 'tas') is not supported for ERA5"
+    with pytest.raises(ValueError, match=re.escape(msg)):
+        data_source.download(variable, tmp_path)
+
+    assert not list(tmp_path.rglob("*.nc"))
+
+
 def _save_raw_cube(cube: Cube, tmp_path: Path) -> Path:
     """Save a mock raw (i.e., not yet CMORized) ERA5 file."""
     path = tmp_path / "raw.nc"
@@ -190,6 +217,26 @@ def test_format_ts(tmp_path: Path) -> None:
         np.sort(raw_cube.data.ravel()),
         rtol=1e-6,
     )
+
+
+def test_format_removes_expver(tmp_path: Path) -> None:
+    """The ERA5/ERA5T experiment version of recent data is not CMOR."""
+    raw_cube = get_simple_2d_cube(var_name="skt", units="K")
+    raw_cube.add_aux_coord(AuxCoord(1, var_name="expver", long_name="expver"))
+    raw_path = _save_raw_cube(raw_cube, tmp_path)
+    assert iris.load_cube(raw_path).coords("expver")
+
+    target = ERA5Monthly().format(
+        raw_path,
+        Variable("ts", "ts", "mon"),
+        data_root_dir=tmp_path / "data",
+    )
+
+    cube = iris.load_cube(target)
+    assert cube.var_name == "ts"
+    assert not cube.coords("expver")
+    assert target.parent == tmp_path / "data" / "reanalysis_ERA5" / "mon" / "ts"
+    assert target.name == "ts_native6_ERA5_Amon_mon_19700131120000-19720304120000.nc"
 
 
 def test_format_zg_converts_geopotential_to_height(tmp_path: Path) -> None:
@@ -624,6 +671,30 @@ def test_daily_format_temperature(
     assert [c.method for c in cube.cell_methods] == [cell_method]
     assert cube.shape == (3, 2, 2)
     expected = getattr(raw_cube.data.reshape(3, 24, 2, 2), operator)(axis=1)
+    np.testing.assert_allclose(cube.data, expected, rtol=1e-6)
+
+
+def test_daily_format_removes_expver(
+    daily_data_source: ERA5Daily,
+    tmp_path: Path,
+) -> None:
+    """The ERA5/ERA5T experiment version of recent data is not CMOR."""
+    raw_path = tmp_path / "raw.nc"
+    raw_cube = _save_raw_hourly_file(raw_path, "t2m", "K", year=1990, n_days=2)
+    raw_cube.add_aux_coord(AuxCoord(1, var_name="expver", long_name="expver"))
+    iris.save(raw_cube, raw_path)
+    assert iris.load_cube(raw_path).coords("expver")
+
+    target = daily_data_source.format(
+        raw_path,
+        Variable("tas", "tas", "day", timerange="1990/1990"),
+        data_root_dir=tmp_path / "data",
+    )
+
+    cube = iris.load_cube(target)
+    assert cube.var_name == "tas"
+    assert not cube.coords("expver")
+    expected = raw_cube.data.reshape(2, 24, 2, 2).mean(axis=1)
     np.testing.assert_allclose(cube.data, expected, rtol=1e-6)
 
 

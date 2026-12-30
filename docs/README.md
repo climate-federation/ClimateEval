@@ -21,6 +21,7 @@ results in an interactive HTML report.
 | [Output schema](output-schema.md) | The DuckDB tables and columns a suite produces. |
 | [Benchmarking your own model (legoESM)](benchmarking-legoesm.md) | Evaluate an external model; HPC array jobs. |
 | [Contributing](contributing.md) | Dev setup, tests, linting, and where the architecture is documented. |
+| [Releasing](releasing.md) | Steps to publish a new version (for maintainers). |
 
 ## Examples
 

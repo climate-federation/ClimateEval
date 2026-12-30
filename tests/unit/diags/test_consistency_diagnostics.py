@@ -11,7 +11,8 @@ from iris import NameConstraint
 from iris.coords import DimCoord
 from iris.cube import Cube, CubeList
 
-from climateeval.data import DataSourceInformation
+from climateeval._utils import get_prepared_cube
+from climateeval.data import GPCP, DataSourceInformation, ERA5Monthly
 from climateeval.data._esmvaltool_intake import (
     ESMValToolIntakeDataSource,
     ESMValToolIntakeDataSourceGenerator,
@@ -31,6 +32,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from climateeval import Variable
+    from climateeval.data import DataSource
 
 N_LAT = 18
 N_LON = 36
@@ -615,3 +617,123 @@ def test_diagnostics_reject_a_wrong_experiment_key() -> None:
     diag = EnergyBalance("energy_balance", fail_on_missing_data=True)
     with pytest.raises(ValueError, match="Expected keys"):
         diag.get_output({"historical": CubeList([])}, _info())
+
+
+#: The synthetic observations cover the six years from 1850
+OBSERVATION_TIMERANGE = "18500101/18551231"
+
+
+def _serve_observations(
+    monkeypatch: pytest.MonkeyPatch,
+    observations: CubeList,
+    *,
+    missing: tuple[str, ...] = (),
+) -> list[tuple[str, str, str]]:
+    """Serve GPCP and ERA5 from memory; record the (source, variable, timerange)."""
+    requests: list[tuple[str, str, str]] = []
+
+    def get_cube(
+        self: DataSource,
+        _data_root_dir: Path | str,
+        variable: Variable,
+        *,
+        download_missing_data: bool = True,
+    ) -> Cube:
+        requests.append((type(self).__name__, variable.var_name, variable.timerange))
+        if variable.var_name in missing:
+            msg = f"{variable.var_name} of {self.id} would need to be downloaded"
+            raise DownloadError(msg)
+        return get_prepared_cube(observations, variable)
+
+    monkeypatch.setattr(GPCP, "get_cube", get_cube)
+    monkeypatch.setattr(ERA5Monthly, "get_cube", get_cube)
+    return requests
+
+
+def test_precipitation_buoyancy_reads_gpcp_and_era5(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requests = _serve_observations(monkeypatch, _precip_buoyancy_cubes(0.6))
+    diag = PrecipitationBuoyancy(
+        "precipitation_buoyancy",
+        fail_on_missing_data=True,
+        download_missing_data=False,
+        observation_timerange=OBSERVATION_TIMERANGE,
+    )
+
+    row = _row(
+        diag.get_output(
+            {"historical": _precip_buoyancy_cubes(0.4)},
+            _info("historical"),
+        ),
+    )
+
+    assert row["precip_buoyancy_slope"] == pytest.approx(0.4, rel=1e-3)
+    assert row["precip_buoyancy_slope_obs"] == pytest.approx(0.6, rel=1e-3)
+    assert requests == [
+        ("GPCP", "pr", OBSERVATION_TIMERANGE),
+        ("ERA5Monthly", "ta", OBSERVATION_TIMERANGE),
+        ("ERA5Monthly", "hus", OBSERVATION_TIMERANGE),
+        ("ERA5Monthly", "zg", OBSERVATION_TIMERANGE),
+    ]
+
+
+def test_precipitation_buoyancy_without_observed_geopotential_height(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The hydrostatic height of the observed profiles replaces a missing zg.
+
+    The synthetic column is isothermal and dry, so the hydrostatic height of
+    its upper level (at half the pressure of the lower one) is
+    ``R_d T ln(2) / g``. This adds ``R_d ln(2) T`` to the moist static energy
+    of the upper level, i.e. half of that to the mean of the two levels the
+    column integral is built from: the column anomaly per kelvin grows by the
+    factor ``1 + R_d ln(2) / (2 c_p)`` and the slope shrinks by it.
+    """
+    _serve_observations(monkeypatch, _precip_buoyancy_cubes(0.6), missing=("zg",))
+    diag = PrecipitationBuoyancy(
+        "precipitation_buoyancy",
+        fail_on_missing_data=True,
+        download_missing_data=False,
+        observation_timerange=OBSERVATION_TIMERANGE,
+    )
+
+    row = _row(
+        diag.get_output(
+            {"historical": _precip_buoyancy_cubes(0.4)},
+            _info("historical"),
+        ),
+    )
+
+    factor = 1.0 + _physics.GAS_CONSTANT_DRY_AIR * np.log(2.0) / (
+        2.0 * _physics.SPECIFIC_HEAT_DRY_AIR
+    )
+    assert factor == pytest.approx(1.099, abs=1e-3)
+    assert row["precip_buoyancy_slope"] == pytest.approx(0.4, rel=1e-3)
+    assert row["precip_buoyancy_slope_obs"] == pytest.approx(0.6 / factor, rel=1e-3)
+
+
+def test_precipitation_buoyancy_unobtainable_observations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Missing observations raise with ``fail_on_missing_data``, else warn."""
+    _serve_observations(monkeypatch, _precip_buoyancy_cubes(0.6), missing=("pr",))
+    data = {"historical": _precip_buoyancy_cubes(0.4)}
+    strict = PrecipitationBuoyancy(
+        "precipitation_buoyancy",
+        fail_on_missing_data=True,
+        download_missing_data=False,
+        observation_timerange=OBSERVATION_TIMERANGE,
+    )
+    with pytest.raises(DownloadError, match="pr of observation_GPCP would need"):
+        strict.get_output(data, _info("historical"))
+
+    lenient = PrecipitationBuoyancy(
+        "precipitation_buoyancy",
+        fail_on_missing_data=False,
+        download_missing_data=False,
+        observation_timerange=OBSERVATION_TIMERANGE,
+    )
+    row = _row(lenient.get_output(data, _info("historical")))
+    assert row["precip_buoyancy_slope"] == pytest.approx(0.4, rel=1e-3)
+    assert np.isnan(row["precip_buoyancy_slope_obs"])

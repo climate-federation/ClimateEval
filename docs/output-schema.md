@@ -32,6 +32,10 @@ Tier2_atmosphere_monthly.ddb
 A table is omitted when it would be empty (e.g. diagnostics that emit only
 metrics have no `raw_output`).
 
+One more database, `climateeval_provenance`, is not a diagnostic: it records
+how the results were produced (see [below](#climateeval_provenance)). Skip it
+when you iterate over the diagnostics.
+
 ## Accessing via ibis
 
 ```python
@@ -39,7 +43,7 @@ import ibis
 
 con = ibis.duckdb.connect("Tier2_atmosphere_monthly.ddb")
 
-con.list_databases()                              # ['annual_cycle', 'map', ...]
+con.list_databases()                              # ['annual_cycle', 'climateeval_provenance', ...]
 raw = con.table("raw_output", database="map")     # a diagnostic's data table
 metrics = con.table("metrics", database="map")
 print(metrics.to_pandas())
@@ -114,3 +118,45 @@ Provenance for every dataset used — the benchmarked model plus all reference a
 | `exp` | string | Experiment (e.g. `historical`). |
 | `variant` | string | Variant label (e.g. `r1i1p1f1`). |
 | `references` | string | Space-separated reference URLs. |
+
+## `climateeval_provenance`
+
+Written by every `Suite.get_database` call; with `append=True` (or after
+`scripts/merge_tier_dbs.py`) it holds one run per call. Databases written by
+older versions do not have it. Recording is best effort: a failure is logged as
+a warning and never aborts the evaluation. All times are UTC.
+
+### `runs` (one row per run)
+
+| Column | Type | Description |
+|---|---|---|
+| `run_id` | string | Unique identifier (UUID). |
+| `start_time`, `end_time` | timestamp | `end_time` is null if the run was killed. |
+| `status` | string | `completed` or `failed`. A run is `failed` until it completes, so killed runs are, too. |
+| `data_id` | string | The benchmarked dataset (`data_id` of the diagnostic tables). |
+| `climateeval_version` | string | Package version. |
+| `git_commit` | string | Commit of the ClimateEval checkout, else the value of `CLIMATEEVAL_GIT_COMMIT` (for containers), else null. |
+| `git_dirty` | boolean | Whether the checkout had uncommitted changes; null without a checkout. |
+| `python_version`, `esmvalcore_version`, `esmvaltool_version`, `iris_version`, `numpy_version`, `ibis_version` | string | Versions of the environment. |
+| `suite_name` | string | Suite name. |
+| `suite_sha256` | string | SHA256 of the suite YAML file. |
+| `diagnostic_kwargs` | string | JSON: per diagnostic, the settings of the suite merged with the `diagnostic_kwargs` of the `Suite`. |
+| `variable_kwargs` | string | JSON: per diagnostic, the variables of the suite merged with the `variable_kwargs` of the `Suite`. Empty for complex diagnostics, which define their variables in code. |
+
+### `inputs` (one row per file and use)
+
+| Column | Type | Description |
+|---|---|---|
+| `run_id` | string | Run that loaded the file. |
+| `diagnostic` | string | Diagnostic that loaded the file; null for the benchmarked data, which all diagnostics share. |
+| `data_source_id` | string | `id` of the data source, or `data_id` of the run for the benchmarked data. |
+| `variable` | string | Variable `id` the file was loaded for; for the benchmarked data the `variable_id` attribute of the file, if present. |
+| `path` | string | Absolute path; null if the benchmarked data was passed without `input_files`. |
+| `size` | int | Size in bytes. |
+| `modification_time` | timestamp | Modification time. |
+| `tracking_id` | string | `tracking_id` attribute of the file, if present. |
+| `fingerprint` | string | Fingerprint used by `climateeval verify`. |
+| `fingerprint_method` | string | `size-mtime` (default) or `sha256`. |
+
+The table contains absolute paths, so think twice before you publish a
+database. Reports only show version, commit and run time.

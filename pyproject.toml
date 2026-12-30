@@ -1,6 +1,6 @@
 [project]
 name = "climateeval"
-version = "0.0.1"
+version = "0.1.0"
 description = "Framework for evaluating and benchmarking Earth System Model output"
 authors = [
     {name = "Manuel Schlund", email = "manuel.schlund@dlr.de"},
@@ -245,15 +245,6 @@ convention = "numpy"
 [tool.codespell]
 ignore-words-list = "vas"
 
-
-[tool.coverage.run]
-# The report layer (Plotly figure building, HTTP server, HTML generation) is
-# exercised end-to-end via the rendered report rather than unit-tested line by
-# line; exclude it so the coverage metric reflects the scientific core
-# (diagnostics, preprocessing, variables, data-source provenance, suites).
-omit = [
-    "src/climateeval/report/*",
-]
 
 [tool.coverage.report]
 exclude_also = [

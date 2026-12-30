@@ -150,7 +150,7 @@ class Variable:
     )
 
     # Fields that can be filled automatically if not set (additional metadata)
-    coordinates: tuple[Coordinate] = field(  # type: ignore[assignment]
+    coordinates: tuple[Coordinate, ...] = field(
         default_factory=tuple,
         repr=False,
         compare=False,

@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 import numpy as np
 import pytest
 from cf_units import Unit
 from iris.coords import DimCoord
 from iris.cube import Cube, CubeList
+from iris.exceptions import ConstraintMismatchError
 
-from climateeval.data import DataSourceInformation
+from climateeval import VerticalLevel
+from climateeval._utils import get_prepared_cube
+from climateeval.data import DataSource, DataSourceInformation
 from climateeval.diags.complex import ChlorophyllDriverCoupling
 from climateeval.diags.complex._biogeochemistry import (
     BASINS,
@@ -20,6 +25,12 @@ from climateeval.diags.complex._biogeochemistry import (
     peak_lag,
     pearson_correlation,
 )
+from climateeval.exceptions import DownloadError
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from climateeval import Variable
 
 N_LAT = 36
 N_LON = 36
@@ -326,3 +337,182 @@ def test_missing_driver_leaves_its_scalars_empty(
     row = _row(diag.get_output({"historical": cubes}, _info()))
     assert np.isnan(row["chl_siconc_coupling_corr"])
     assert row["chl_mld_coupling_corr"] > 0.75
+
+
+def test_lag_correlation_rejects_series_of_different_lengths() -> None:
+    with pytest.raises(ValueError, match=r"series of different lengths: \(30,\) and"):
+        lag_correlation(np.zeros(30), np.zeros(29))
+
+
+def test_peak_lag_without_a_finite_correlation() -> None:
+    lags = np.arange(-2, 3)
+    peak, correlation = peak_lag(lags, np.full(5, np.nan))
+    assert np.isnan(peak)
+    assert np.isnan(correlation)
+    # The strongest correlation counts, whatever its sign
+    assert peak_lag(lags, np.array([0.1, np.nan, 0.3, -0.8, 0.5])) == (1.0, -0.8)
+
+
+def test_monthly_latitude_correlation_rejects_fields_of_different_shapes() -> None:
+    months = np.arange(24) % 12 + 1
+    with pytest.raises(ValueError, match=r"expected two \(time, lat, lon\) fields"):
+        monthly_latitude_correlation(
+            np.zeros((24, 3, 4)),
+            np.zeros((24, 3, 5)),
+            months,
+        )
+    with pytest.raises(ValueError, match=r"expected two \(time, lat, lon\) fields"):
+        monthly_latitude_correlation(np.zeros((24, 3)), np.zeros((24, 3)), months)
+
+
+def test_monthly_latitude_correlation_of_a_record_without_some_months() -> None:
+    """Calendar months the record never samples stay undetermined."""
+    rng = np.random.default_rng(3)
+    n_years = 12
+    months = np.tile(np.arange(1, 7), n_years)  # January to June only
+    driver = rng.normal(0.0, 1.0, (months.size, 2, 12))
+    chlorophyll = driver.copy()
+    chlorophyll[:, 1] *= -1.0  # anticorrelated in the second latitude row
+
+    result = monthly_latitude_correlation(chlorophyll, driver, months)
+
+    assert result.shape == (12, 2)
+    np.testing.assert_allclose(result[:6, 0], 1.0)
+    np.testing.assert_allclose(result[:6, 1], -1.0)
+    assert np.isnan(result[6:]).all()
+
+
+# ---------------------------------------------------------------------------
+# Observational references and missing data
+# ---------------------------------------------------------------------------
+
+
+def _observation_source(
+    name: str,
+    observations: CubeList | None,
+    requests: list[tuple[str, Variable]],
+) -> type[DataSource]:
+    """Get an observational data source served from memory.
+
+    Every request is recorded as (source, variable). With ``observations``
+    None, the data would need to be downloaded.
+    """
+
+    class Observations(DataSource):
+        _information = DataSourceInformation(name=name, category="observation")
+
+        def download(self, _variable: Variable, _data_root_dir: Path | str) -> Any:
+            raise NotImplementedError
+
+        def get_cube(
+            self,
+            _data_root_dir: Path | str,
+            variable: Variable,
+            *,
+            download_missing_data: bool = True,  # noqa: ARG002
+        ) -> Cube:
+            requests.append((name, variable))
+            if observations is None:
+                msg = f"{variable.var_name} of {self.id} would need to be downloaded"
+                raise DownloadError(msg)
+            return get_prepared_cube(observations, variable)
+
+    return Observations
+
+
+def _with_observation_sources(
+    monkeypatch: pytest.MonkeyPatch,
+    observations: CubeList | None,
+) -> list[tuple[str, Variable]]:
+    """Substitute the four observational references; return their requests."""
+    requests: list[tuple[str, Variable]] = []
+    for attribute, name in (
+        ("_chlorophyll_reference", "Chlorophyll"),
+        ("_sst_reference", "SST"),
+        ("_sea_ice_reference", "SeaIce"),
+        ("_mld_reference", "MLD"),
+    ):
+        monkeypatch.setattr(
+            ChlorophyllDriverCoupling,
+            attribute,
+            _observation_source(name, observations, requests),
+        )
+    return requests
+
+
+def test_coupling_reads_the_observational_references(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requests = _with_observation_sources(monkeypatch, _coupled_cubes(seed=11))
+    diag = _diag()
+
+    row = _row(diag.get_output({"historical": _coupled_cubes(seed=12)}, _info()))
+
+    assert row["chl_mld_coupling_corr"] > 0.75
+    assert row["chl_mld_seasonal_coupling_corr"] == pytest.approx(1.0, abs=0.1)
+    assert row["chl_siconc_coupling_corr"] > 0.5
+    # Each reference serves its variable over the observational period; the
+    # chlorophyll is requested at the surface and in mg m-3
+    assert [(name, variable.var_name) for name, variable in requests] == [
+        ("Chlorophyll", "chl"),
+        ("MLD", "mlotst"),
+        ("SST", "tos"),
+        ("SeaIce", "siconc"),
+    ]
+    assert {variable.timerange for _name, variable in requests} == {
+        "19980101/20141231",
+    }
+    chl = requests[0][1]
+    assert chl.units == "mg m-3"
+    assert chl.vertical_level == VerticalLevel("depth", "m", 0.0)
+
+    # The observed coupling is computed once and reused for every dataset
+    observed = diag._observed_coupling()
+    assert observed is not None
+    assert diag._observed_coupling() is observed
+    assert len(requests) == 4
+
+
+def test_coupling_unobtainable_observations(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Missing observations raise with ``fail_on_missing_data``, else warn."""
+    _with_observation_sources(monkeypatch, None)
+    data = {"historical": _coupled_cubes(seed=12)}
+    with pytest.raises(DownloadError, match="chl of observation_Chlorophyll would"):
+        _diag().get_output(data, _info())
+
+    lenient = ChlorophyllDriverCoupling(
+        "chl_driver_coupling",
+        fail_on_missing_data=False,
+        download_missing_data=False,
+    )
+    row = _row(lenient.get_output(data, _info()))
+    # The model's own coupling is still reported
+    assert np.isnan(row["chl_mld_coupling_corr"])
+    assert np.isnan(row["chl_mld_seasonal_coupling_corr"])
+    assert row["chl_mld_peak_lag"] == LEAD
+    assert row["chl_mld_corr_lag0"] < -0.2
+
+
+def test_missing_driver_fails_if_requested() -> None:
+    cubes = _coupled_cubes(seed=12)
+    cubes.remove(cubes.extract_cube("siconc"))
+    diag = _diag(use_observations=False)
+
+    with pytest.raises(ConstraintMismatchError):
+        diag.get_output({"historical": cubes}, _info())
+
+
+def test_driver_from_another_period_is_not_coupled() -> None:
+    """A driver sharing too few months with the chlorophyll is left out."""
+    cubes = _coupled_cubes(seed=12)
+    time = cubes.extract_cube("tos").coord("time")
+    time.points = time.points + 100 * 360.0  # a century later
+    time.bounds = time.bounds + 100 * 360.0
+    diag = _diag(use_observations=False)
+
+    row = _row(diag.get_output({"historical": cubes}, _info()))
+
+    assert np.isnan(row["chl_sst_corr_lag0"])
+    assert np.isnan(row["chl_sst_peak_lag"])
+    assert row["chl_mld_peak_lag"] == LEAD
+    assert row["chl_mld_corr_lag0"] < -0.2

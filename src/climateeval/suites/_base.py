@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import fields
 from importlib import resources
 from pathlib import Path
@@ -11,13 +12,22 @@ import ibis
 import yaml
 from loguru import logger
 
+from climateeval._provenance import (
+    PROVENANCE_SCHEMA,
+    RunRecorder,
+    check_fingerprint_method,
+    to_json,
+)
 from climateeval._utils import str_to_object
 from climateeval.diags._base import Diagnostic
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable, Mapping
+
     from iris.cube import CubeList
     from xarray import Dataset
 
+    from climateeval._provenance import FingerprintMethod
     from climateeval.data import DataSourceInformation
 
 logger = logger.opt(colors=True)
@@ -69,13 +79,17 @@ class Suite:
         """Get evaluation suite name."""
         return self._suite_definition_file.stem
 
-    def get_database(
+    def get_database(  # noqa: PLR0913
         self,
         data: dict[str, CubeList | Dataset] | CubeList | Dataset,
         data_information: DataSourceInformation,
         *,
         database_resource: str = "duckdb://",
         append: bool = False,
+        input_files: Iterable[Path | str]
+        | Mapping[str, Iterable[Path | str]]
+        | None = None,
+        fingerprint: FingerprintMethod = "size-mtime",
         **database_kwargs: Any,
     ) -> ibis.BaseBackend:
         """Get database from evaluation suite.
@@ -86,44 +100,61 @@ class Suite:
             If True, append results to an existing database instead of
             failing when diagnostic schemas already exist.  Use this to
             accumulate output from multiple model runs into one file.
+        input_files:
+            Files `data` was loaded from (e.g. given by
+            :func:`climateeval._loader.find_cmor_files`), recorded as provenance.
+            If not given, the origin of `data` is recorded as unknown.
+        fingerprint:
+            How to fingerprint the input files: ``size-mtime`` (cheap) or
+            ``sha256`` (reads every file completely).
         """
+        check_fingerprint_method(fingerprint)
         logger.debug(f"Using database {database_resource}")
 
         connection = ibis.connect(database_resource, **database_kwargs)
         existing_schemas = set(connection.list_databases()) if append else set()
 
-        for diag_name, diag in self._get_diagnostics().items():
-            logger.info(
-                f"Processing diagnostic '{diag_name}' within suite '{self.name}'",
-            )
-            output = diag.get_output(data, data_information)
+        with RunRecorder(
+            connection,
+            data_id=getattr(data_information, "id", None),
+            input_files=input_files,
+            fingerprint=fingerprint,
+            get_configuration=self._get_provenance,
+        ) as run:
+            for diag_name, diag in self._get_diagnostics().items():
+                logger.info(
+                    f"Processing diagnostic '{diag_name}' within suite '{self.name}'",
+                )
+                run.diagnostic = diag_name
+                output = diag.get_output(data, data_information)
+                run.flush()
 
-            if diag_name not in existing_schemas:
-                connection.create_database(diag_name)
+                if diag_name not in existing_schemas:
+                    connection.create_database(diag_name)
 
-            existing_tables = (
-                set(connection.list_tables(database=diag_name))
-                if diag_name in existing_schemas
-                else set()
-            )
+                existing_tables = (
+                    set(connection.list_tables(database=diag_name))
+                    if diag_name in existing_schemas
+                    else set()
+                )
 
-            for output_field in fields(output):
-                table_name = output_field.name
-                table = getattr(output, table_name)
-                if table is None:
-                    logger.debug(
-                        f"Table '{table_name}' of diagnostic '{diag_name}' "
-                        f"within suite '{self.name}' contains no data",
-                    )
-                    continue
-                if table_name in existing_tables:
-                    connection.insert(table_name, table, database=diag_name)
-                else:
-                    connection.create_table(table_name, table, database=diag_name)
-            logger.info(
-                f"Created database for diagnostic '{diag_name}' within suite "
-                f"'{self.name}' at {database_resource}",
-            )
+                for output_field in fields(output):
+                    table_name = output_field.name
+                    table = getattr(output, table_name)
+                    if table is None:
+                        logger.debug(
+                            f"Table '{table_name}' of diagnostic '{diag_name}' "
+                            f"within suite '{self.name}' contains no data",
+                        )
+                        continue
+                    if table_name in existing_tables:
+                        connection.insert(table_name, table, database=diag_name)
+                    else:
+                        connection.create_table(table_name, table, database=diag_name)
+                logger.info(
+                    f"Created database for diagnostic '{diag_name}' within suite "
+                    f"'{self.name}' at {database_resource}",
+                )
 
         return connection
 
@@ -143,6 +174,10 @@ class Suite:
 
             diag_name = diag_definition.pop("name")
             diag_cls = str_to_object(diag_definition.pop("diagnostic"))
+
+            if diag_name == PROVENANCE_SCHEMA:
+                msg = f"Diagnostic name '{diag_name}' is reserved for provenance"
+                raise ValueError(msg)
 
             if diag_name in diagnostics:
                 msg = (
@@ -168,6 +203,30 @@ class Suite:
             diagnostics[diag_name] = diag
 
         return diagnostics
+
+    def _get_provenance(self) -> dict[str, Any]:
+        """Get name, hash and resolved settings of the suite."""
+        diagnostic_kwargs: dict[str, Any] = {}
+        variable_kwargs: dict[str, Any] = {}
+        for definition in self._suite_definition:
+            # Simple and complex diagnostics use different keys (see the
+            # `from_suite_dict` methods, which also define the precedence)
+            diagnostic_kwargs[definition["name"]] = {
+                **definition.get("diagnostic_kwargs", {}),
+                **definition.get("additional_diagnostic_kwargs", {}),
+                **self._diagnostic_kwargs,
+            }
+            variable_kwargs[definition["name"]] = [
+                {**variable, **self._variable_kwargs}
+                for variable in definition.get("variables", ())
+            ]
+        suite_yaml = self._suite_definition_file.read_bytes()
+        return {
+            "suite_name": self.name,
+            "suite_sha256": hashlib.sha256(suite_yaml).hexdigest(),
+            "diagnostic_kwargs": to_json(diagnostic_kwargs),
+            "variable_kwargs": to_json(variable_kwargs),
+        }
 
     def _get_suite_defintion(self) -> list[dict[str, Any]]:
         """Get suite definition."""

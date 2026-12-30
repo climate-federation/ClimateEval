@@ -29,7 +29,12 @@ from urllib.parse import urlparse
 import pandas as pd
 
 from climateeval.report._common import _var_label
-from climateeval.report._db import detect_diag_type, get_var_cols, read_database
+from climateeval.report._db import (
+    detect_diag_type,
+    get_var_cols,
+    read_database,
+    read_run_summary,
+)
 from climateeval.report._figures import _diag_display_label
 from climateeval.report._figures import (
     _FIGURE_BUILDERS,
@@ -114,7 +119,7 @@ def _load_state(
         model_name,
         user_name,
         developer,
-        run_info,
+        {**read_run_summary(db_paths), **(run_info or {})},
     )
     _STATE["lb_json"] = _build_leaderboard_json()
 

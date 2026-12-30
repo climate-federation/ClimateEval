@@ -66,6 +66,7 @@ src/climateeval/              # the package
 examples/                     # curated, runnable examples (quickstart, legoesm, ocean)
 scripts/                      # experimental, machine-specific drivers (NOT linted; see scripts/README.md)
 docs/                         # user documentation (plain Markdown)
+Dockerfile, docker/           # container image (entry point, smoke test); see docs/installation.md
 tests/                        # unit/ + integration/ + sample_data/
 ```
 
@@ -74,7 +75,8 @@ tests/                        # unit/ + integration/ + sample_data/
 ### Core Modules (`src/climateeval/`)
 
 - `_variable.py` - `Variable`, `Coordinate`, `VerticalLevel`, `NO_LEVEL` dataclasses. Loads metadata from `variables.yml` and `coordinates.yml` (override paths with `CLIMATEEVAL_VARIABLES_FILE` / `CLIMATEEVAL_COORDINATES_FILE`). Frozen dataclasses with auto-filled fields (units, standard_name, coordinates, derived flag, etc.)
-- `_cli.py` - the `climateeval` console script (`benchmark` + `report` subcommands; also `python -m climateeval`); `_loader.py` - `load_cmor_dir()` loads model output from flat dirs, single files, or CMOR DRS trees (grid/version selection, year-split concatenation)
+- `_cli.py` - the `climateeval` console script (`benchmark`, `check`, `report`, `verify` and `suites` subcommands; also `python -m climateeval`); `_loader.py` - `load_cmor_dir()` loads model output from flat dirs, single files, or CMOR DRS trees (grid/version selection, year-split concatenation)
+- `_provenance.py` - provenance of suite runs: `RunRecorder` writes the `runs` and `inputs` tables of the `climateeval_provenance` schema, `verify_database()` compares the inputs with the files on disk. `load_cubes()` and `load_cmor_dir()` report the files they load via `record_inputs()`; **code that loads input files another way must call it, too**. Recording never raises.
 - `_config.py` - ESMValCore config setup (`load_from_dirs([])`), logging control, and the Iris cube combine policy
 - `_utils.py` - `get_prepared_cube()` performs preprocessing (unit conversion, longitude normalization, time range extraction, level extraction, spatial masking via landsea/AR6 region masks). Also provides `str_to_class()` for dynamic class loading and `check_coordinates()` to validate cube dimensions
 
@@ -94,6 +96,7 @@ tests/                        # unit/ + integration/ + sample_data/
 ### Data Sources (`src/climateeval/data/`)
 
 - `_base.py` - `DataSource` / `ComplexDataSource` abstract classes and `DataSourceGenerator`; `_utils.py` holds `DataSourceInformation` (provenance: name, category, institute, exp, variant, references, auto-generated `id`).
+- `DataSource.__init_subclass__` wraps `get_cube()` and `download()` of every subclass to attribute the loaded files to the data source and to ignore temporary download files (see `_provenance.py`).
 - Concrete implementations: `ERA5Monthly`/`ERA5Daily`/`ERA5Hourly`, `MERRA2`, `CERESEBAF`, `ESACCICloud`, `GPCP`, `HadCRUT5`, `HadISST`, `ESACCISST`, `NOAAERSSTv5`, `GISTEMP`, `BerkeleyEarth`, `NOAAGlobalTemp`, `CRU`, `FLUXCOM`, `ORAS5`, `EN4`, `WOA`, `IAP`, `ESACCIOC`, `RAPID`, `HadEX3`, `OSI450NH`/`OSI450SH`, `NSIDCG02202SH`, `ESACCISeaIceNH`/`ESACCISeaIceSH`, `CMIP6HistoricalR1I1P1F1`/`CMIP6Abrupt4xCO2R1I1P1F1`/`CMIP6PiControlR1I1P1F1`, and the generic `ESMValToolIntakeDataSource` / `ESMValToolCMORizerDataSource` / `LocalCMORDataSource` (a user-supplied local CMOR directory, loaded via `load_cmor_dir`; e.g. a held-out model as the reference of a suite). See [docs/data-sources.md](docs/data-sources.md).
 
 ### Report (`src/climateeval/report/`)
@@ -117,7 +120,7 @@ Details: [docs/reporting.md](docs/reporting.md).
 
 1. Create a `Suite` with a YAML config, e.g. `Suite("Tier2_atmosphere_monthly", diagnostic_kwargs=..., variable_kwargs=...)`
 2. Call `suite.get_database(cubes, data_information, database_resource="duckdb://output.ddb")`
-3. Output: an Ibis connection with one attached database per diagnostic, each containing `raw_output`, `metrics`, `variables`, and `data_sources` tables (empty tables are omitted).
+3. Output: an Ibis connection with one attached database per diagnostic, each containing `raw_output`, `metrics`, `variables`, and `data_sources` tables (empty tables are omitted), plus `climateeval_provenance` with the provenance of all runs.
 
 ### Option 2: Direct Diagnostic usage (advanced)
 
@@ -145,7 +148,8 @@ for inspecting the output, and [docs/usage.md](docs/usage.md) for the walkthroug
 
 ## DuckDB Output Schema
 
-Suites output to DuckDB using **attached databases** (one per diagnostic). The
+Suites output to DuckDB using **attached databases** (one per diagnostic, plus
+`climateeval_provenance`, which is not a diagnostic). The
 full table/column reference has moved to
 **[docs/output-schema.md](docs/output-schema.md)**.
 

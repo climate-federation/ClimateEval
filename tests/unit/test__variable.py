@@ -437,3 +437,20 @@ def test_sftlf() -> None:
 
     assert variable.units == "%"
     assert variable.ndim == 2
+
+
+def test_cmip6_table_id_without_cmip6_cmor_tables(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without the CMIP6 CMOR tables no daily variable is taken as CFday-only."""
+    import types  # noqa: PLC0415
+
+    import climateeval._variable  # noqa: PLC0415
+
+    monkeypatch.setattr(
+        climateeval._variable,
+        "cmor_table",
+        types.SimpleNamespace(CMOR_TABLES={}),
+    )
+    # With the tables, daily ps is CFday (see test_cmip6_table_id)
+    assert Variable("ps", "ps", "day").cmip6_table_id == "day"

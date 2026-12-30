@@ -16,6 +16,8 @@ Subcommands
     running any diagnostics.
 ``climateeval report DB [DB ...]``
     Serve or export a report for existing result databases.
+``climateeval verify DB``
+    Check whether the input files recorded in a result database have changed.
 ``climateeval suites list``
     List the shipped evaluation suites.
 """
@@ -29,7 +31,6 @@ import importlib.util
 import json
 import os
 import re
-import socket
 import sys
 import threading
 import time
@@ -145,6 +146,30 @@ def _spinner(message: str) -> Iterator[None]:
 DEFAULT_SUITE = "Tier2_atmosphere_monthly"
 DEFAULT_TIMERANGE = "19790101/20141231"
 
+#: Default time ranges of suites whose reference data does not cover
+#: ``DEFAULT_TIMERANGE`` (a reference that does not cover the requested range
+#: is dropped). Used when ``--timerange`` is not given.
+SUITE_DEFAULT_TIMERANGES = {
+    # FLUXCOM covers 1980-2013
+    "Tier2_land_monthly": "19800101/20131231",
+}
+
+
+def _suite_timerange_help() -> str:
+    """Describe the suite-specific default time ranges."""
+    return ", ".join(
+        f"{timerange} for {suite}"
+        for suite, timerange in SUITE_DEFAULT_TIMERANGES.items()
+    )
+
+
+def _suite_timerange(suite_name: str, timerange: str | None) -> str:
+    """Get the time range of a suite (``timerange`` if given by the user)."""
+    if timerange is not None:
+        return timerange
+    return SUITE_DEFAULT_TIMERANGES.get(Path(suite_name).stem, DEFAULT_TIMERANGE)
+
+
 # CMOR filename convention: <var>_<table>_<source_id>_<experiment>_...
 _CMOR_FNAME_RE = re.compile(r"^[A-Za-z0-9]+_[A-Za-z0-9]+_([A-Za-z0-9-]+)_")
 
@@ -161,11 +186,15 @@ def _infer_model_name(model: Path) -> str | None:
 
 def _full_user_name() -> str:
     """Return the user's full name (GECOS field), falling back to the login."""
-    login = getpass.getuser()
-    if pwd is not None:
-        full_name = pwd.getpwuid(os.getuid()).pw_gecos.split(",")[0].strip()
-        if full_name:
-            return full_name
+    try:
+        login = getpass.getuser()
+        if pwd is not None:
+            full_name = pwd.getpwuid(os.getuid()).pw_gecos.split(",")[0].strip()
+            if full_name:
+                return full_name
+    except (KeyError, OSError):
+        # In a container, the user ID may not have an entry in the user database
+        return os.environ.get("USER", "")
     return login
 
 
@@ -255,8 +284,11 @@ def _add_benchmark_parser(subparsers: Any) -> None:
     )
     parser.add_argument(
         "--timerange",
-        default=DEFAULT_TIMERANGE,
-        help=f"ISO time range applied to every dataset (default: {DEFAULT_TIMERANGE}).",
+        default=None,
+        help=(
+            f"ISO time range applied to every dataset (default: "
+            f"{DEFAULT_TIMERANGE}; {_suite_timerange_help()})."
+        ),
     )
     parser.add_argument(
         "--data-root",
@@ -282,6 +314,16 @@ def _add_benchmark_parser(subparsers: Any) -> None:
         "--static",
         action="store_true",
         help="Also render static PNG figures into <out>/static_figures/.",
+    )
+    parser.add_argument(
+        "--fingerprint",
+        choices=("size-mtime", "sha256"),
+        default="size-mtime",
+        help=(
+            "How to fingerprint the input files for `climateeval verify`: by "
+            "size and modification time, or by a SHA256 that reads every file "
+            "completely (default: size-mtime)."
+        ),
     )
     parser.add_argument("--institute", default="", help="Institute (provenance).")
     parser.add_argument("--exp", default="", help="Experiment (provenance).")
@@ -333,10 +375,10 @@ def _add_check_parser(subparsers: Any) -> None:
     )
     parser.add_argument(
         "--timerange",
-        default=DEFAULT_TIMERANGE,
+        default=None,
         help=(
             f"ISO time range the benchmark will use; the data must cover it "
-            f"(default: {DEFAULT_TIMERANGE})."
+            f"(default: {DEFAULT_TIMERANGE}; {_suite_timerange_help()})."
         ),
     )
     parser.add_argument(
@@ -356,10 +398,18 @@ def _cmd_check(args: argparse.Namespace) -> None:
     from climateeval._check import check_model_data
 
     suite_names = args.suite or [DEFAULT_SUITE]
+    timeranges = {_suite_timerange(s, args.timerange) for s in suite_names}
+    if len(timeranges) > 1:
+        msg = (
+            f"The selected suites have different default time ranges "
+            f"({', '.join(sorted(timeranges))}); check them one at a time or "
+            f"pass --timerange"
+        )
+        raise SystemExit(msg)
     report = check_model_data(
         args.model,
         suites=suite_names,
-        timerange=args.timerange,
+        timerange=timeranges.pop(),
     )
     if report.n_cubes == 0:
         msg = f"No NetCDF data found in {args.model}"
@@ -468,6 +518,58 @@ def _add_report_parser(subparsers: Any) -> None:
     parser.set_defaults(func=_cmd_report)
 
 
+def _add_verify_parser(subparsers: Any) -> None:
+    parser = subparsers.add_parser(
+        "verify",
+        help="Check whether the inputs of a result database have changed.",
+        description=(
+            "Compare the input files recorded in a result database with the "
+            "files on disk and report each as unchanged, changed, missing or "
+            "unknown. Exit status: 0 if no input is changed or missing, 1 if "
+            "any is, 2 if the database cannot be read."
+        ),
+    )
+    parser.add_argument("db", type=Path, metavar="FILE", help="DuckDB .ddb file.")
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Print a machine-readable JSON report instead of the table.",
+    )
+    parser.set_defaults(func=_cmd_verify)
+
+
+def _cmd_verify(args: argparse.Namespace) -> None:
+    import duckdb
+
+    from climateeval._provenance import verify_database
+
+    if not args.db.is_file():
+        logger.error("Database not found: {}", args.db)
+        raise SystemExit(2)
+    try:
+        report = verify_database(args.db)
+    except duckdb.Error as exc:
+        logger.error("Cannot read {}: {}", args.db, exc)
+        raise SystemExit(2) from exc
+
+    if not report["provenance"]:
+        logger.warning("{} has no provenance, so nothing can be verified", args.db)
+    if args.json:
+        print(json.dumps(report, indent=2))  # noqa: T201
+    else:
+        for file in report["inputs"]:
+            sources = ", ".join(file["data_source_ids"])
+            print(  # noqa: T201
+                f"  {file['status']:<9}  {file['path'] or '(path not recorded)'}"
+                f"  [{sources}]",
+            )
+        counts = ", ".join(f"{n} {status}" for status, n in report["summary"].items())
+        print(f"Summary: {counts}")  # noqa: T201
+
+    if report["summary"]["changed"] or report["summary"]["missing"]:
+        raise SystemExit(1)
+
+
 def _add_suites_parser(subparsers: Any) -> None:
     parser = subparsers.add_parser(
         "suites",
@@ -556,7 +658,7 @@ def _cmd_benchmark(args: argparse.Namespace) -> None:  # noqa: PLR0915 - orchest
         logger.warning("--share is ignored with --serve (no HTML file is written).")
 
     logger.info("Loading ClimateEval (this can take a few seconds)…")
-    from climateeval._loader import load_cmor_dir
+    from climateeval._loader import find_cmor_files, load_cmor_dir
     from climateeval.data import DataSourceInformation
     from climateeval.report import (
         generate_portable_html,
@@ -569,9 +671,16 @@ def _cmd_benchmark(args: argparse.Namespace) -> None:  # noqa: PLR0915 - orchest
         args.name = _infer_model_name(args.model) or "model"
         logger.info(f"Model name '{args.name}' derived from the input files")
 
+    suite_names = args.suite or [DEFAULT_SUITE]
+    timeranges = {s: _suite_timerange(s, args.timerange) for s in suite_names}
+
+    # One load per distinct time range (files outside it are skipped)
     with _spinner("Loading model data"):
-        cubes = load_cmor_dir(args.model, timerange=args.timerange)
-    if not cubes:
+        cubes_of_timerange = {
+            timerange: load_cmor_dir(args.model, timerange=timerange)
+            for timerange in dict.fromkeys(timeranges.values())
+        }
+    if not any(cubes_of_timerange.values()):
         msg = f"No NetCDF data found in {args.model}"
         raise SystemExit(msg)
 
@@ -593,13 +702,12 @@ def _cmd_benchmark(args: argparse.Namespace) -> None:  # noqa: PLR0915 - orchest
     out_dir = args.out or Path(f"{args.name}_benchmark")
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    suite_names = args.suite or [DEFAULT_SUITE]
     user_name = _full_user_name()
     run_info = {
-        "Data": str(args.model.resolve()),
-        "Time range": args.timerange,
+        # Reports can be public: neither the full path nor the host name
+        "Data": args.model.resolve().name,
+        "Time range": ", ".join(dict.fromkeys(timeranges.values())),
         "Suites": ", ".join(Path(s).stem for s in suite_names),
-        "Host": socket.gethostname(),
     }
 
     db_paths: list[Path] = []
@@ -608,15 +716,22 @@ def _cmd_benchmark(args: argparse.Namespace) -> None:  # noqa: PLR0915 - orchest
         db_path = out_dir / f"{Path(suite_name).stem}.ddb"
         db_path.unlink(missing_ok=True)
         Path(str(db_path) + ".wal").unlink(missing_ok=True)
+        timerange = timeranges[suite_name]
         suite = Suite(
             suite_name,
             diagnostic_kwargs=diagnostic_kwargs,
-            variable_kwargs={"timerange": args.timerange},
+            variable_kwargs={"timerange": timerange},
         )
         stem = Path(suite_name).stem
-        logger.info(f"Running suite '{stem}' (timerange {args.timerange})")
+        logger.info(f"Running suite '{stem}' (timerange {timerange})")
         with _spinner(f"Running suite '{stem}' [{i}/{n_suites}]"):
-            suite.get_database(cubes, info, database_resource=f"duckdb://{db_path}")
+            suite.get_database(
+                cubes_of_timerange[timerange],
+                info,
+                database_resource=f"duckdb://{db_path}",
+                input_files=find_cmor_files(args.model, timerange=timerange),
+                fingerprint=args.fingerprint,
+            )
         logger.info(f"Wrote database {db_path}")
         db_paths.append(db_path)
 
@@ -730,6 +845,8 @@ def main(argv: list[str] | None = None) -> None:
             "  climateeval benchmark model/Amon --name MyModel --share\n"
             "      benchmark and publish the report to DKRZ Swift as a\n"
             "      public link (see docs/reporting.md)\n"
+            "  climateeval verify results/my_suite.ddb\n"
+            "      check whether the input files have changed since the run\n"
             "  climateeval suites list\n"
             "      list the shipped evaluation suites\n"
             "\n"
@@ -741,6 +858,7 @@ def main(argv: list[str] | None = None) -> None:
     _add_benchmark_parser(subparsers)
     _add_check_parser(subparsers)
     _add_report_parser(subparsers)
+    _add_verify_parser(subparsers)
     _add_suites_parser(subparsers)
 
     args = parser.parse_args(argv)

@@ -1,17 +1,21 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
 
 from climateeval._config import setup_esmvaltool_config_and_logging
 from climateeval.data import (
     CMIP6Amip4xCO2R1I1P1F1,
     CMIP6AmipR1I1P1F1,
-    CMIP6DataSourceGenerator,
     CMIP6HistAerR1I1P1F1,
     CMIP6LgmR1I1P1F1,
     CMIP6Lig127kR1I1P1F1,
     CMIP6MidHoloceneR1I1P1F1,
 )
+
+if TYPE_CHECKING:
+    from climateeval.data import CMIP6DataSourceGenerator
 
 # Generator, experiment and the activity the CMIP6 controlled vocabulary
 # assigns to that experiment.

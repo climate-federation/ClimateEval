@@ -207,23 +207,23 @@ def test_download_and_format(
 
     tas_dir = data_root_dir / "observation_DUMMY-OBS" / "mon" / "tas"
     pr_dir = data_root_dir / "observation_DUMMY-OBS" / "mon" / "pr"
+    # Only the files of the requested variable are returned ...
     assert sorted(files) == sorted(
         [
             tas_dir / _formatted_name("tas"),
             tas_dir / _formatted_name("tas").replace("2000", "2001"),
-            pr_dir / _formatted_name("pr"),
         ],
     )
+    # ... but the other formatted variables are kept for later requests
+    assert [p.name for p in pr_dir.iterdir()] == [_formatted_name("pr")]
     # Files come from the latest formatting run and were moved, not copied.
-    for file in files:
+    for file in [*files, pr_dir / _formatted_name("pr")]:
         assert file.read_text() == f"20990101_000000 {file.name}"
     # Files not matching the prefix are not kept, and the scratch dirs are gone
-    assert all("OTHER" not in file.name for file in files)
+    assert not list(data_root_dir.rglob("*OTHER*"))
     assert not fmt_out.exists()
     assert not dl_dir.exists()
-    assert sorted(p.name for p in tas_dir.iterdir()) == sorted(
-        p.name for p in files if p.parent == tas_dir
-    )
+    assert sorted(p.name for p in tas_dir.iterdir()) == sorted(p.name for p in files)
 
 
 @pytest.mark.usefixtures("private_tempdir")
