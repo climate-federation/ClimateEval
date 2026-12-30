@@ -17,8 +17,6 @@ if TYPE_CHECKING:
     import ibis
     from iris.cube import CubeList
 
-logger = logger.opt(colors=True)
-
 
 def run_suite(
     suite_name: str,

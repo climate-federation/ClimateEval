@@ -37,7 +37,7 @@ pixi install
 pixi run pytest
 pixi run pytest --cov=climateeval --cov-report=html
 
-# Lint (ruff + mypy + more, via pre-commit; enforced in CI)
+# Lint (ruff + mypy + more, via pre-commit; run before every push)
 pixi run pre-commit run --all-files
 
 # Benchmark a model vs ERA5 + CMIP6 and write an HTML report (quickest start)

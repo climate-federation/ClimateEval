@@ -21,6 +21,8 @@ from PIL import Image
 from playwright.sync_api import Page, sync_playwright
 
 SIZE = {"width": 1440, "height": 900}
+#: Maps have one row per dataset: keep the first three rows.
+MAX_HEIGHT = {"tier2-map": 775}
 #: File name -> (suite, diagnostic, variable)
 PLOTS = {
     "tier1-timeseries": ("Tier1_sanity_checks", "timeseries", "asr"),
@@ -32,6 +34,21 @@ PLOTS = {
     "tier3-qbo": ("Tier3_dynamics", "QBO", "ua"),
     "tier3-scalar": ("Tier3_ecs", "ecs", None),
 }
+
+
+#: Steps of the GIF: (suite, diagnostic, variable)
+TOUR = [
+    ("Tier1_sanity_checks", "timeseries", "tas"),
+    ("Tier2_atmosphere_monthly", "map", "tas"),
+    ("Tier2_atmosphere_monthly", "map", "pr"),
+    ("Tier2_atmosphere_monthly", "zonal_profile", "ta"),
+    ("Tier2_sea_ice_monthly", "map", "siconc_nh_map_sep"),
+    ("Tier2_ocean_amoc", "amoc_profile", "msftmz"),
+    ("Tier3_dynamics", "QBO", "ua"),
+    ("Tier3_dynamics", "Hovmoller", "rlut"),
+]
+TOUR_SIZE = (960, 600)
+TOUR_SECONDS = 2.0
 
 
 class Report:
@@ -52,7 +69,13 @@ class Report:
 
     def settle(self, milliseconds: int = 700) -> None:
         """Wait until all requested figures are drawn."""
+        self.page.mouse.move(0, 0)  # no hover effects
         self.page.wait_for_load_state("networkidle")
+        self.page.wait_for_function(
+            "() => ![...document.querySelectorAll('.plot-loading')]"
+            ".some(e => e.offsetParent)",
+            timeout=900_000,  # the server builds all variables of a diagnostic
+        )
         self.page.wait_for_timeout(milliseconds)
 
     def open(self, suite: str) -> str:
@@ -67,15 +90,51 @@ class Report:
         card = f"{self.open(suite)} .diag-section[data-diag='{diagnostic}']"
         if variable:
             self.page.click(f"{card} .var-pill[data-var='{variable}']")
+        # Figures are only drawn when they are scrolled into view
+        self.page.locator(card).evaluate("e => e.scrollIntoView({block: 'start'})")
         self.settle()
         return card
 
 
-def save(png: bytes, path: Path, colors: int = 128) -> None:
+def save(png: bytes, path: Path, colors: int = 256) -> None:
     """Save a screenshot with a reduced palette, which keeps the repository small."""
     image = Image.open(io.BytesIO(png)).convert("RGB")
+    image = image.crop((0, 0, image.width, MAX_HEIGHT.get(path.stem, image.height)))
     image.quantize(colors, dither=Image.Dither.NONE).save(path, optimize=True)
     print(f"{path}: {path.stat().st_size / 1024:.0f} KB")
+
+
+def save_tour(report: Report, path: Path) -> None:
+    """Save a GIF that walks through the tiers and ends in the dark theme."""
+    page = report.page
+    page.click(".sidebar-item[data-section='leaderboard']")
+    page.get_by_role("heading", name="Leaderboard").scroll_into_view_if_needed()
+    report.settle()
+    shots = [page.screenshot()]
+    for plot in TOUR:
+        if plot[0] in report.sections:
+            report.select(*plot)
+            shots.append(page.screenshot())
+    page.click("[data-theme-pref='dark']")
+    report.settle()
+    shots.append(page.screenshot())
+    page.click("[data-theme-pref='light']")
+    frames = [
+        Image.open(io.BytesIO(shot))
+        .convert("RGB")
+        .resize(TOUR_SIZE, Image.Resampling.LANCZOS)
+        .quantize(128, dither=Image.Dither.NONE)
+        for shot in shots
+    ]
+    frames[0].save(
+        path,
+        save_all=True,
+        append_images=frames[1:],
+        duration=int(TOUR_SECONDS * 1000),
+        loop=0,
+        optimize=True,
+    )
+    print(f"{path}: {len(frames)} frames, {path.stat().st_size / 1024:.0f} KB")
 
 
 def main() -> None:
@@ -91,12 +150,15 @@ def main() -> None:
         page = browser.new_page(viewport=SIZE, color_scheme="light")
         report = Report(page, args.url)
         save(page.screenshot(), args.outdir / "leaderboard.png")
+        page.set_viewport_size({"width": SIZE["width"], "height": 1600})
         for name, plot in PLOTS.items():
             if plot[0] not in report.sections:
                 print(f"{name}: no {plot[0]} in this report")
                 continue
             card = report.select(*plot)
             save(page.locator(card).screenshot(), args.outdir / f"{name}.png")
+        page.set_viewport_size(SIZE)
+        save_tour(report, args.outdir / "report-tour.gif")
         browser.close()
 
 

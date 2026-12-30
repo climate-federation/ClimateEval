@@ -15,8 +15,9 @@ reproducibility, **not** as polished, portable examples.
 
 | Script | What it drives |
 |---|---|
-| `showcase_all_tiers.py` | **Showcase** — run *every* tier on MPI-ESM1-2-HR historical vs ERA5 + CMIP6 and build one combined report. Exercises all diagnostics/figure types; fail-soft per tier. For developing/verifying the visualizations. Driven by `submit_showcase.sh`. |
-| `submit_showcase.sh` | SLURM job (compute partition) wrapping the showcase. Submit from the repo root: `sbatch scripts/submit_showcase.sh`. |
+| `showcase_all_tiers.py` | **Showcase** — run the shipped suites of all tiers on MPI-ESM1-2-LR with the staged references, one `.ddb` per suite (`--list`, `--suite NAME`). Fail-soft: a failed suite does not stop the others. |
+| `submit_showcase.sh` | SLURM job that runs the showcase suites in parallel. Submit from the repo root: `sbatch --account=<acct> scripts/submit_showcase.sh`. |
+| `make_docs_figures.py` | Make the pictures and the GIF in `docs/images/` from a report server with the showcase databases (needs Playwright and Pillow, see its docstring). |
 | `run_cmip6_historical_all_models.py` | Benchmark 50+ CMIP6 historical models through `Tier2_atmosphere_monthly` (one `.ddb` per model). Driven by `submit_cmip6_historical.sh`. |
 | `submit_cmip6_historical.sh` | SLURM array job wrapping the script above. Submit from the repository root: `sbatch scripts/submit_cmip6_historical.sh`. |
 | `run_cmip6_historical_benchmarks.py` | Alternative CMIP6 historical benchmarking driver. |

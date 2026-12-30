@@ -17,7 +17,7 @@ The `default` Pixi environment already includes the dev and test tools
 
 Linting is done with [ruff](https://docs.astral.sh/ruff/) (`select = ["ALL"]`),
 plus `mypy`, `codespell`, `yamllint` and a few file hygiene hooks, all wired
-through pre-commit and enforced in CI:
+through pre-commit. Run it before every push:
 
 ```bash
 pixi run pre-commit run --all-files
@@ -34,7 +34,7 @@ Tests use `pytest` (unit tests in `tests/unit/`, integration tests in
 
 ```bash
 pixi run pytest                 # everything (also runs doctests via --doctest-modules)
-pixi run pytest -n 2            # parallel, as CI runs it
+pixi run pytest -n 2            # parallel
 pixi run pytest tests/unit      # a subset
 pixi run pytest --cov=climateeval --cov-report=html
 ```

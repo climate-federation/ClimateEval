@@ -92,7 +92,6 @@ period. Four of them are not:
   ends in a wildcard, so models whose scenario run stops early are kept and
   each data source gets the time range it actually has (members without an
   `ssp245` run simply end in 2014).
-
 - `CMIP6AmipAllMembers` and `CMIP6AmipHistAllMembers` discover every
   **`r*i1p1f*`** member: unlike `CMIP6HistoricalAllMembers` (`r*i1p1f1`) the
   forcing index is a wildcard, because several models provide their `amip` run
@@ -356,6 +355,7 @@ Read by the library:
 | `CLIMATEEVAL_RAPID_FILE` | `climateeval.data.RAPID` | Path to the CMORized RAPID `amoc` file. |
 | `CLIMATEEVAL_RAPID_MSFTMZ_FILE` | `climateeval.data.RAPID` | Path to the CMORized RAPID `msftmz` (overturning streamfunction) file. |
 | `CLIMATEEVAL_RAPID_HFBASIN_FILE` | `climateeval.data.RAPID` | Path to the CMORized RAPID `hfbasin` (heat transport) file. |
+| `CLIMATEEVAL_GIT_COMMIT` | `_provenance.py` | Commit recorded in the provenance if ClimateEval does not run from a checkout (set in the container image). |
 | `CLIMATEEVAL_LOCAL_CMOR_DIR` | `climateeval.data.LocalCMORDataSource` | Directory (or file, or DRS tree) of locally staged CMOR-compliant data. |
 
 Conventions used by the example scripts (not the library itself):

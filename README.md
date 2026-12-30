@@ -41,6 +41,12 @@ can then be explored through an interactive HTML report.
 ClimateEval provides the diagnostics behind the
 [ClimateBench v2.0](https://arxiv.org/abs/2610.04558) benchmark.
 
+![A walk through a ClimateEval report: leaderboard, time series, maps, profiles, QBO and Hovmöller plots of one model](docs/images/report-tour.gif)
+
+*A report of MPI-ESM1-2-LR with the suites of all three tiers. More pictures are
+in [docs/suites.md](docs/suites.md#shipped-suites) and
+[docs/reporting.md](docs/reporting.md).*
+
 ## Why ClimateEval?
 
 - **Fast feedback during development:** run it on every new simulation, not

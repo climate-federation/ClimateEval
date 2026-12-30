@@ -7,6 +7,8 @@ same databases can also be rendered as **publication-ready static figures**
 (PNG/PDF) styled like the ESMValTool/ICONEval monitoring plots — see
 [Static figure export](#static-figure-export-pngpdf).
 
+![Leaderboard of a report: compared datasets, references and the scoreboard](images/leaderboard.png)
+
 There are two ways to view a report, both driven by
 [`report.py`](../report.py) and the `climateeval.report` module.
 

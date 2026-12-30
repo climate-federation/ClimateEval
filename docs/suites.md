@@ -175,6 +175,12 @@ order to diagnose a model from the basics upward:
 - **Tier 3 — does it capture variability, processes and feedbacks?** Higher-order
   behaviour that needs more (or special) data and experiments.
 
+The pictures below are from reports of MPI-ESM1-2-LR, made with
+[`scripts/showcase_all_tiers.py`](../scripts/showcase_all_tiers.py) and
+[`scripts/make_docs_figures.py`](../scripts/make_docs_figures.py). They include all
+suites but `Tier3_patch_feedback`, whose experiments are not in the CMIP6
+archive; `Tier3_amip_erf` uses IPSL-CM6A-LR.
+
 ### Tier 1 — sanity & consistency
 
 | Suite | Focus |
@@ -182,6 +188,10 @@ order to diagnose a model from the basics upward:
 | `Tier1_sanity_checks` | Global-mean fluxes and state within physically reasonable ranges. |
 | `Tier1_consistency_checks` | Conservation of dry-air mass, water vapour and moisture flux. |
 | `Tier1_control_consistency` | Energy balance and drift, water- and atmospheric-energy-budget closure and Clausius-Clapeyron scaling of a piControl run. |
+
+![Global mean absorbed shortwave radiation between the dashed limits of the reasonable range](images/tier1-timeseries.png)
+
+*Tier 1: global means have to stay within a reasonable range (dashed lines).*
 
 ### Tier 2 — mean state vs observations
 
@@ -195,6 +205,22 @@ order to diagnose a model from the basics upward:
 | `Tier2_ocean_amoc` | AMOC time series and depth profile, Atlantic heat transport at the RAPID array (26.5N). |
 | `Tier2_sea_ice_monthly` | Sea-ice area: annual cycle, seasonal minimum (NH September / SH February), maps. |
 | `Tier2_land_monthly` | Land carbon fluxes (GPP) vs FLUXCOM + CMIP6: global land totals (annual cycle, time series) and maps. Needs `sftlf` and `areacella`, and a time range within 1980–2013 (the CLI default for this suite). |
+
+![Precipitation maps of the model and the reference, and their difference](images/tier2-map.png)
+
+*Tier 2: maps of the model, the reference and the bias, one row per model.*
+
+![Zonal mean temperature of ERA5 and the difference of the model](images/tier2-zonal-profile.png)
+
+*Tier 2: zonal mean temperature by pressure and latitude, reference and bias.*
+
+![Annual cycle of the Arctic sea-ice area of the model and two observational products](images/tier2-annual-cycle.png)
+
+*Tier 2: annual cycle of the Arctic sea-ice area.*
+
+![Overturning streamfunction by depth for the model and the RAPID array](images/tier2-depth-profile.png)
+
+*Tier 2: Atlantic overturning at 26.5°N against the RAPID array.*
 
 ### Tier 3 — variability, processes & feedbacks
 
@@ -216,6 +242,18 @@ order to diagnose a model from the basics upward:
 | `Tier3_precip_statistics` | Daily precipitation statistics per region and season, as annual series: wet-day fraction, SDII, wet-day percentiles, dry-day fraction and the peaks of the Pendergrass-Hartmann rain-amount and frequency distributions. |
 | `Tier3_tropical_profile` | MSU-equivalent tropical lower/mid-tropospheric temperature (TLT, TMT) and the lower-tropospheric stability and estimated inversion strength (LTS, EIS), from temperature profiles and surface fields. |
 | `Tier3_circulation` | Circulation indices as annual time series: Hadley-cell edge (500 hPa streamfunction zero), eddy-driven jet latitude (850 hPa wind maximum) and Walker-circulation strength (sea-level-pressure difference), identical on model and ERA5. |
+
+![Equatorial zonal wind by time and pressure: ERA5 shows the QBO, the model does not](images/tier3-qbo.png)
+
+*Tier 3: ERA5 shows the quasi-biennial oscillation, this model has none.*
+
+![Hovmöller diagram of tropical precipitation anomalies by longitude and time](images/tier3-hovmoller.png)
+
+*Tier 3: Hovmöller diagram of tropical precipitation.*
+
+![Bar chart of the climate sensitivity of the model and CMIP6 models](images/tier3-scalar.png)
+
+*Tier 3: scalars such as the effective climate sensitivity.*
 
 Open the corresponding file in
 [`src/climateeval/suites/`](../src/climateeval/suites/) to see the exact
