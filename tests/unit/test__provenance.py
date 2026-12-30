@@ -543,7 +543,7 @@ def test_rapid(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     path = _save(tmp_path / "rapid.nc", "amoc")
-    monkeypatch.setenv(RAPID._FILE_ENV, str(path))
+    monkeypatch.setenv(RAPID._FILE_ENVS["amoc"], str(path))
 
     (row,) = recorded(lambda: RAPID().get_cube(tmp_path, _variable("amoc")))
 

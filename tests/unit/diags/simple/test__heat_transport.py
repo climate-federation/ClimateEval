@@ -7,7 +7,7 @@ from iris.cube import Cube
 
 from climateeval import Variable
 from climateeval.diags.simple import (
-    OceanHeatTransportProfile,
+    OceanHeatTransportZonal,
     SimpleDiagnosticInputData,
 )
 from tests.sample_data.create_sample_data_sources import (
@@ -24,8 +24,8 @@ def variable_hfbasin() -> Variable:
 
 
 @pytest.fixture
-def diagnostic(variable_hfbasin: Variable) -> OceanHeatTransportProfile:
-    return OceanHeatTransportProfile(
+def diagnostic(variable_hfbasin: Variable) -> OceanHeatTransportZonal:
+    return OceanHeatTransportZonal(
         "oht",
         {variable_hfbasin: SimpleDiagnosticInputData(reference=None)},
     )
@@ -61,7 +61,7 @@ def _hfbasin_cube(*, basin_dim_coord: bool) -> Cube:
 
 @pytest.mark.parametrize("basin_dim_coord", [False, True])
 def test__safely_preprocess(
-    diagnostic: OceanHeatTransportProfile,
+    diagnostic: OceanHeatTransportZonal,
     variable_hfbasin: Variable,
     basin_dim_coord: bool,
 ) -> None:

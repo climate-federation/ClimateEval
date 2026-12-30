@@ -379,6 +379,8 @@ def test_load_native_cube_3d(raw_dir: Path, grid_dir: Path) -> None:
     assert depth.units == "m"
     np.testing.assert_allclose(depth.points, [0.5, 10.0])
     assert cube.coord_dims(depth) == (1,)
+    # Recognized as vertical axis (needed by extract_levels)
+    assert cube.coord(axis="z", dim_coords=True) == depth
     assert cube.coord("latitude").bounds.shape == (NY_CROP, NX_CROP, 4)
 
 

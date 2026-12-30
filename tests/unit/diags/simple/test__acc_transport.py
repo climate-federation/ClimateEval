@@ -150,7 +150,8 @@ def test_uniform_flow_through_drake_passage(
 
     expected = 0.1 * N_TRANSECT_POINTS * METRES_PER_DEGREE * 600.0 / SVERDRUP
     assert expected == pytest.approx(113.4188, abs=1e-4)
-    assert transport.shape == (2,)
+    # Both months are in the same year: annual means
+    assert transport.shape == (1,)
     assert transport.units == "Sv"
     np.testing.assert_allclose(transport.data, expected, rtol=1e-12)
     # The section is at 67W, i.e. 293E on a 0-360 grid
@@ -163,7 +164,10 @@ def test_only_the_transect_contributes(
     diagnostic: ACCTransportZonalTransect,
     variable_uo: Variable,
 ) -> None:
-    """Flow outside 67W and 70S-54S must not leak into the transport."""
+    """Flow outside 67W and 70S-54S must not leak into the transport.
+
+    The factors 1 and -2 of the two months give an annual mean factor of -0.5.
+    """
     data = np.full((2, 3, LAT_1DEG.size, LON_0_360.size), 1000.0)
     in_band = (LAT_1DEG >= -70.0) & (LAT_1DEG <= -54.0)
     # Depth-dependent velocity (0.3, 0.2, 0.1 m/s) and time-dependent sign
@@ -177,7 +181,7 @@ def test_only_the_transect_contributes(
 
     dz = np.array([100.0, 200.0, 300.0])
     per_unit = N_TRANSECT_POINTS * METRES_PER_DEGREE * (profile @ dz) / SVERDRUP
-    np.testing.assert_allclose(transport.data, [per_unit, -2.0 * per_unit])
+    np.testing.assert_allclose(transport.data, [-0.5 * per_unit])
 
 
 def test_longitudes_from_minus_180_to_180(

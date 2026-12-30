@@ -7,8 +7,11 @@ from typing import TYPE_CHECKING
 import iris
 import iris.analysis
 import numpy as np
+from esmvalcore.preprocessor import annual_statistics, regrid_time
 
 from climateeval import Coordinate
+from climateeval._config import setup_esmvaltool_config_and_logging
+from climateeval._variable import COORDINATES
 from climateeval.diags.simple._base import SimpleDiagnostic
 
 if TYPE_CHECKING:
@@ -18,7 +21,7 @@ if TYPE_CHECKING:
 
 
 class ACCTransportZonalTransect(SimpleDiagnostic):
-    """Calculate ACC transport through a constant longitude transect using uo."""
+    """Annual-mean ACC transport through a constant longitude transect using uo."""
 
     _final_coordinates = (Coordinate("time"),)
 
@@ -106,6 +109,14 @@ class ACCTransportZonalTransect(SimpleDiagnostic):
 
         cube = self._compute_transport(cube, dy_array, dz_array)
 
+        with setup_esmvaltool_config_and_logging():
+            cube = annual_statistics(cube, "mean")
+            cube = regrid_time(
+                cube,
+                frequency="yr",
+                calendar="standard",
+                units=COORDINATES["time"]["units"],
+            )
         return cube  # noqa: RET504
 
     def _compute_transport(

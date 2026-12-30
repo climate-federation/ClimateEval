@@ -62,10 +62,14 @@ def test_data_source(data_source: RAPID) -> None:
         variant="2024.1a",
         references=("https://doi.org/10.5285/223b34a3-2dc5-3fdc-e063-6c86abc0f730",),
     )
-    assert data_source._supported_var_names == ("amoc",)
-    assert data_source._FILE_ENV == "CLIMATEEVAL_RAPID_FILE"
+    assert data_source._supported_var_names == ("amoc", "msftmz", "hfbasin")
+    assert data_source._FILE_ENVS == {
+        "amoc": "CLIMATEEVAL_RAPID_FILE",
+        "msftmz": "CLIMATEEVAL_RAPID_MSFTMZ_FILE",
+        "hfbasin": "CLIMATEEVAL_RAPID_HFBASIN_FILE",
+    }
     # The default file is the one of the data source's experiment and version
-    assert data_source._DEFAULT_FILE.endswith(
+    assert data_source._DEFAULT_FILES["amoc"].endswith(
         "/Tier3/RAPID/OBS6_RAPID_exp_2024.1a_Omon_amoc_2004_2024.nc",
     )
 
@@ -102,7 +106,7 @@ def test_get_cube_uses_default_file(
     default_file = tmp_path / "default.nc"
     _save_rapid_file(default_file)
     monkeypatch.delenv("CLIMATEEVAL_RAPID_FILE", raising=False)
-    monkeypatch.setattr(RAPID, "_DEFAULT_FILE", str(default_file))
+    monkeypatch.setitem(RAPID._DEFAULT_FILES, "amoc", str(default_file))
 
     cube = data_source.get_cube(tmp_path, AMOC)
 
@@ -129,7 +133,7 @@ def test_get_cube_missing_file(
 def test_get_cube_unsupported_variable(data_source: RAPID, tmp_path: Path) -> None:
     msg = (
         "observation_RAPID_exp_2024.1a does not provide variable 'tos' "
-        "(supported: ['amoc'])"
+        "(supported: ['amoc', 'hfbasin', 'msftmz'])"
     )
     with pytest.raises(NotImplementedError, match=re.escape(msg)):
         data_source.get_cube(tmp_path, Variable("tos", "tos", "mon"))

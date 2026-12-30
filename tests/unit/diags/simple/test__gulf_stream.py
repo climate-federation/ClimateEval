@@ -9,7 +9,7 @@ from iris.coords import DimCoord
 from iris.cube import Cube
 
 from climateeval import Variable
-from climateeval.diags.simple import GulfStreamSshGradient, SimpleDiagnosticInputData
+from climateeval.diags.simple import SimpleDiagnosticInputData, SshGradient
 
 EARTH_RADIUS = 6371000.0
 METRES_PER_DEGREE = EARTH_RADIUS * np.pi / 180.0
@@ -27,8 +27,8 @@ def variable_zos() -> Variable:
 
 
 @pytest.fixture
-def diagnostic(variable_zos: Variable) -> GulfStreamSshGradient:
-    return GulfStreamSshGradient(
+def diagnostic(variable_zos: Variable) -> SshGradient:
+    return SshGradient(
         "gulf_stream_ssh",
         {variable_zos: SimpleDiagnosticInputData(reference=None)},
     )
@@ -79,7 +79,7 @@ def _on_grid(field: np.ndarray, n_time: int = 1) -> np.ndarray:
 
 
 def test_meridional_slope_gives_uniform_gradient(
-    diagnostic: GulfStreamSshGradient,
+    diagnostic: SshGradient,
     variable_zos: Variable,
 ) -> None:
     """SSH = a * lat rises by a per degree, i.e. a / (R pi/180) per metre."""
@@ -101,7 +101,7 @@ def test_meridional_slope_gives_uniform_gradient(
 
 
 def test_zonal_slope_scales_with_inverse_cosine_latitude(
-    diagnostic: GulfStreamSshGradient,
+    diagnostic: SshGradient,
     variable_zos: Variable,
 ) -> None:
     """SSH = b * lon: a degree of longitude is R cos(lat) pi/180 long."""
@@ -127,7 +127,7 @@ def test_zonal_slope_scales_with_inverse_cosine_latitude(
 
 
 def test_gradient_magnitude_combines_both_directions(
-    diagnostic: GulfStreamSshGradient,
+    diagnostic: SshGradient,
     variable_zos: Variable,
 ) -> None:
     """At the equator a 3-4-5 triangle of slopes gives magnitude 5."""
@@ -150,7 +150,7 @@ def test_gradient_magnitude_combines_both_directions(
 
 
 def test_time_mean_of_gradient_magnitudes(
-    diagnostic: GulfStreamSshGradient,
+    diagnostic: SshGradient,
     variable_zos: Variable,
 ) -> None:
     """The magnitude is averaged, so a sign-flipping slope does not cancel.
@@ -171,7 +171,7 @@ def test_time_mean_of_gradient_magnitudes(
 
 
 def test_gulf_stream_front_position(
-    diagnostic: GulfStreamSshGradient,
+    diagnostic: SshGradient,
     variable_zos: Variable,
 ) -> None:
     """A 1 m tanh SSH front at 40N peaks at the 39N and 41N grid points.
@@ -202,7 +202,7 @@ def test_gulf_stream_front_position(
 
 
 def test_input_is_regridded_to_2x2_degrees(
-    diagnostic: GulfStreamSshGradient,
+    diagnostic: SshGradient,
     variable_zos: Variable,
 ) -> None:
     """Linear interpolation of a linear field keeps its gradient exactly."""
@@ -224,7 +224,7 @@ def test_input_is_regridded_to_2x2_degrees(
 
 
 def test_gradient_does_not_keep_ssh_standard_name(
-    diagnostic: GulfStreamSshGradient,
+    diagnostic: SshGradient,
     variable_zos: Variable,
 ) -> None:
     lat_2d = np.broadcast_to(LAT_2DEG[:, None], (LAT_2DEG.size, LON_2DEG.size))
@@ -236,7 +236,7 @@ def test_gradient_does_not_keep_ssh_standard_name(
 
 
 def test_land_mask_spreads_to_direct_neighbours_only(
-    diagnostic: GulfStreamSshGradient,
+    diagnostic: SshGradient,
     variable_zos: Variable,
 ) -> None:
     """A masked (land) cell stays masked and masks its four neighbours only."""

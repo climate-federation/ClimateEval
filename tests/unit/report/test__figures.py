@@ -11,6 +11,7 @@ import plotly.graph_objects as go
 import pytest
 
 from climateeval.report import _figures
+from climateeval.report._db import detect_diag_type, get_var_cols
 from climateeval.report._figures import (
     _FIGURE_BUILDERS,
     _LEGEND_GAP_PX,
@@ -23,6 +24,7 @@ from climateeval.report._figures import (
     _get_line_properties,
     build_annual_cycle_figures,
     build_bar_figures,
+    build_depth_profile_figures,
     build_diurnal_cycle_figures,
     build_histogram_figures,
     build_hovmoller_figures,
@@ -200,6 +202,48 @@ def test_qbo_figures_sync_heatmap_rows_only() -> None:
         assert "matches" not in x_axes[name]
     for name in ("yaxis2", "yaxis4"):
         assert "matches" not in y_axes[name]
+
+
+def _depth_profile_df(datasets: dict[str, str]) -> pd.DataFrame:
+    return pd.DataFrame(
+        [
+            {
+                "depth": depth,
+                "ta": 20.0 + off - depth / 200.0,
+                "data_id": ds,
+                "data_type": dt,
+            }
+            for off, (ds, dt) in enumerate(datasets.items())
+            for depth in (0.0, 100.0, 500.0, 1000.0, 2000.0)
+        ],
+    )
+
+
+def test_depth_profile_detected_with_depth_as_coordinate() -> None:
+    df = _depth_profile_df({"IAP": "reference", "MODEL": "to_benchmark"})
+    assert detect_diag_type(df.columns.tolist()) == "DepthProfile"
+    assert get_var_cols(df) == ["ta"]
+
+
+def test_depth_profile_figures_profiles_plus_bias_panel_depth_downwards() -> None:
+    df = _depth_profile_df({"IAP": "reference", "MODEL": "to_benchmark"})
+    figures = build_depth_profile_figures(df, VARIABLES_DF)
+    assert list(figures) == ["ta"]
+    fig = figures["ta"]
+    # Two profiles (model first, then reference) and one bias trace
+    assert [trace.name for trace in fig.data] == ["MODEL", "IAP", "MODEL"]
+    assert fig.layout.yaxis.autorange == "reversed"
+    assert fig.layout.yaxis2.autorange == "reversed"
+    bias = fig.data[2]
+    assert list(bias.y) == [0.0, 100.0, 500.0, 1000.0, 2000.0]
+    assert all(abs(value - 1.0) < 1e-9 for value in bias.x)
+
+
+def test_depth_profile_figures_without_reference_single_panel() -> None:
+    df = _depth_profile_df({"MODEL": "to_benchmark"})
+    fig = build_depth_profile_figures(df, VARIABLES_DF)["ta"]
+    assert len(fig.data) == 1
+    assert fig.layout.yaxis.autorange == "reversed"
 
 
 # ---------------------------------------------------------------------------
@@ -1597,6 +1641,7 @@ def test_qbo_skips_what_it_cannot_draw() -> None:
 
 #: figure type -> the coordinate and value columns its raw_output table has
 TYPE_COLUMNS = {
+    "DepthProfile": ["depth", "ta"],
     "Map": ["latitude", "longitude", "tas"],
     "TimeSeries": ["time", "tas"],
     "AnnualCycle": ["month_number", "tas"],
@@ -1610,7 +1655,7 @@ TYPE_COLUMNS = {
 }
 
 
-def test_registry_has_the_ten_documented_figure_types() -> None:
+def test_registry_has_the_documented_figure_types() -> None:
     assert set(_FIGURE_BUILDERS) == set(TYPE_COLUMNS)
     assert _FIGURE_BUILDERS["Map"].__name__ == "build_map_figures"
     assert _FIGURE_BUILDERS["Scalar"].__name__ == "build_bar_figures"
@@ -1766,6 +1811,7 @@ def test_diag_category_groups_figure_types() -> None:
         "Map": "Spatial maps & profiles",
         "ZonalProfile": "Spatial maps & profiles",
         "ZonalLine": "Spatial maps & profiles",
+        "DepthProfile": "Spatial maps & profiles",
         "TimeSeries": "Time series & cycles",
         "AnnualCycle": "Time series & cycles",
         "DiurnalCycle": "Time series & cycles",

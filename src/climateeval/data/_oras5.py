@@ -82,6 +82,8 @@ class ORAS5(DataSource):
         "zos": ("sossheig", "m"),
         "hfds": ("sohefldo", "W m-2"),
         "uo": ("vozocrte", "m s-1"),
+        "thetao": ("votemper", "degC"),
+        "so": ("vosaline", "0.001"),
     }
 
     _GRID_BY_VAR: ClassVar[dict[str, str]] = {"uo": "u", "tauuo": "u", "vo": "v"}
@@ -182,6 +184,9 @@ class ORAS5(DataSource):
                 coord.standard_name = "depth"
                 coord.long_name = "ocean depth coordinate"
                 coord.var_name = "lev"
+                # Without it, Iris does not recognize the coordinate as the z-axis
+                # and extract_levels fails
+                coord.attributes["positive"] = "down"
                 coord.convert_units("m")
                 return
 

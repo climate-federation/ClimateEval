@@ -39,6 +39,9 @@ This will be the first release. It contains everything developed since April
 - Ocean, sea-ice, AMOC and ocean heat content diagnostics (#11), Antarctic
   Circumpolar Current transport, Gulf Stream and ocean heat transport (#34),
   and sea-ice extent (#47).
+- Ocean depth profiles, trend maps, the overturning profile and the heat
+  transport at the RAPID array, and separate 2-D, 3-D, ACC and AMOC parts of
+  the ocean suite (#59).
 - Forced response and meridional heat transport (#35), energy budget and
   thermodynamic covariances (#50), dynamics and coupled variability (#51), and
   effective radiative forcing (#52).
