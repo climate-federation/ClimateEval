@@ -486,7 +486,7 @@ def _variable(var_name: str) -> Variable:
 
 @pytest.fixture
 def _no_preprocessing(monkeypatch: pytest.MonkeyPatch) -> None:
-    for module in ("_base", "_local_cmor", "_osi450", "_rapid"):
+    for module in ("_base", "_esmvaltool_cmorizer", "_local_cmor", "_rapid"):
         monkeypatch.setattr(
             getattr(climateeval.data, module),
             "get_prepared_cube",

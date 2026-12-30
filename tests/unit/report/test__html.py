@@ -440,7 +440,6 @@ def test_portable_legend_notes_match_the_plot_type(page: PageParser) -> None:
 
 def test_portable_toolbar_filters_and_database_name(
     page: PageParser,
-    tier2_db: Path,
 ) -> None:
     buttons = [
         b for b in page.with_class("diag-filter-btn") if '"tier0"' in b["onclick"]
@@ -457,7 +456,8 @@ def test_portable_toolbar_filters_and_database_name(
     separators = [s["title"] for s in page.with_class("diag-filter-sep")]
     assert separators == ["Time series & cycles", "Other"]
     assert page.text_by_class["toolbar-db"] == ["Tier2_atmos.ddb", "Tier3_dynamics.ddb"]
-    assert page.with_class("toolbar-db")[0]["title"] == str(tier2_db)
+    # Reports can be public, so the tooltip has no path either
+    assert page.with_class("toolbar-db")[0]["title"] == "Tier2_atmos.ddb"
     assert page.by_id("toolbar-tier0")["style"] == "display:none"
 
 
@@ -813,7 +813,7 @@ def test_toolbar_lists_diagnostics_by_category_and_escapes_labels() -> None:
         "Scalar metrics",
     ]
     assert page.text_by_class["toolbar-db"] == ["Tier<7>.ddb"]
-    assert page.with_class("toolbar-db")[0]["title"] == "/data/a&b/Tier<7>.ddb"
+    assert page.with_class("toolbar-db")[0]["title"] == "Tier<7>.ddb"
     assert "Tier&lt;7&gt;.ddb" in html
     assert page.by_id("toolbar-tier7")["role"] == "toolbar"
 
