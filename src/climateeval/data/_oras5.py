@@ -184,6 +184,9 @@ class ORAS5(DataSource):
                 coord.standard_name = "depth"
                 coord.long_name = "ocean depth coordinate"
                 coord.var_name = "lev"
+                # Without it, Iris does not recognize the coordinate as the z-axis
+                # and extract_levels fails
+                coord.attributes["positive"] = "down"
                 coord.convert_units("m")
                 return
 
