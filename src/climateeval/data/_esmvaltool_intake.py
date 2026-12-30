@@ -30,9 +30,6 @@ if TYPE_CHECKING:
     from climateeval import Variable
 
 
-logger = logger.opt(colors=True)
-
-
 #: Supplementary variables downloaded with land variables (fluxes are given
 #: per unit land area, so they need the land fraction and the cell area).
 LAND_SUPPLEMENTARIES = ("sftlf", "areacella")

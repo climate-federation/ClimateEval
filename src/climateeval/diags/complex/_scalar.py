@@ -42,8 +42,6 @@ if TYPE_CHECKING:
         ESMValToolIntakeDataSourceGenerator,
     )
 
-logger = logger.opt(colors=True)
-
 
 def as_float_array(data: Any) -> np.ndarray:
     """Get a float array in which a masked array's mask has become NaN.

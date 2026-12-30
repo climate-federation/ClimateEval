@@ -38,9 +38,6 @@ if TYPE_CHECKING:
     from xarray import Dataset
 
 
-logger = logger.opt(colors=True)
-
-
 class ECS(ComplexDiagnostic):
     """Manage ECS diagnostics.
 

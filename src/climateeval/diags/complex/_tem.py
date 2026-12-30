@@ -47,8 +47,6 @@ from climateeval.data import ComplexDataSource
 from climateeval.diags._utils import DEFAULT_GRID, PLEV19_LEVELS
 from climateeval.diags.complex._base import ComplexDiagnostic
 
-logger = logger.opt(colors=True)
-
 # Physical constants
 _R_DRY = 287.058  # J kg⁻¹ K⁻¹
 _CP = 1004.709  # J kg⁻¹ K⁻¹

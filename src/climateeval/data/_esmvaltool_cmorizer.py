@@ -27,8 +27,6 @@ if TYPE_CHECKING:
     from iris.cube import Cube, CubeList
 
 
-logger = logger.opt(colors=True)
-
 #: Frequency encoded in a CMOR table name (e.g. ``Amon``, ``OImon``, ``Oday``,
 #: ``E3hr``, ``Ofx``).
 _MIP_FREQUENCY_PATTERN = re.compile(r"(\d+hr|day|mon|yr|fx)")

@@ -6,12 +6,8 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from loguru import logger
-
 if TYPE_CHECKING:
     from climateeval.data import DataSource, DataSourceGenerator
-
-logger = logger.opt(colors=True)
 
 _TIMERANGE_RE = re.compile(r"\d{4}(\d{2}(\d{2})?)?/\d{4}(\d{2}(\d{2})?)?")
 

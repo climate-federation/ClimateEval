@@ -36,8 +36,6 @@ if TYPE_CHECKING:
 
     from climateeval import Variable
 
-logger = logger.opt(colors=True)
-
 
 class LocalObservationDataSource(DataSource):
     """Observations staged under ``<data_root>/<id>/<frequency>/<var_name>/``.
