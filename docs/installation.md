@@ -61,6 +61,9 @@ pixi shell -e test-py313
 
 ## Containers
 
+> The image is published with the first release. Until then,
+> [build it from a checkout](#other-commands-and-building-the-image).
+
 `ghcr.io/climate-federation/climateeval` contains ClimateEval and all its
 dependencies from the committed `pixi.lock`, for `linux/amd64`. Use a version
 tag such as `:1.2.3` for reproducible results; `:latest` is the latest release.

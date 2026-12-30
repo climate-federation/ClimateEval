@@ -61,9 +61,9 @@ diagnostics, variables, data sources, suites) — is documented in
 
 Extending ClimateEval, in brief:
 
-- **New diagnostic** — subclass `Diagnostic` under `src/climateeval/diags/`,
-  implement `_preprocess()` and set the `_FINAL_COORDINATES` /
-  `_OUTPUT_*_TABLE` class variables; reference it by class path in a suite.
+- **New diagnostic** — subclass `SimpleDiagnostic` (implement `_preprocess()` and
+  set the class variable `_final_coordinates`) or `ComplexDiagnostic` under
+  `src/climateeval/diags/`; reference it by class path in a suite.
 - **New variable** — add it to `variables.yml` (and any coordinate to
   `coordinates.yml`) and regenerate the docs.
 - **New data source** — subclass `DataSource` under `src/climateeval/data/`.

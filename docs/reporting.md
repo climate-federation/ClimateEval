@@ -187,7 +187,9 @@ The container's read ACL is set to `.r:*`, so the returned URL is
 world-readable — treat the link as public; Swift keeps no backup. Note that a
 benchmark report embeds run metadata in its header (your name, the name of the
 model directory, the ClimateEval version and commit, and the run time), which
-becomes public along with the figures. Paths and host names are not included. The uploader is a thin wrapper over Swift's RESTful API in
+becomes public along with the figures. Paths and host names are not included.
+
+The uploader is a thin wrapper over Swift's RESTful API in
 [`src/climateeval/_share.py`](../src/climateeval/_share.py) (`share_file()`),
 usable directly from Python too.
 
@@ -229,17 +231,17 @@ The supported types (registered in
 
 | Type | Label | Plot style |
 |---|---|---|
-| `Map` | 🗺 Map | 2-D heatmap with coastlines; reference and model−reference bias. |
-| `ZonalProfile` | 🌡 Zonal Profile | 2-D pressure × latitude heatmap; reference and bias. |
-| `ZonalLine` | 〰 Zonal Mean | 1-D line, zonal mean vs. latitude. |
+| `Map` | Map | 2-D heatmap with coastlines; reference and model−reference bias. |
+| `ZonalProfile` | Zonal Profile | 2-D pressure × latitude heatmap; reference and bias. |
+| `ZonalLine` | Zonal Mean | 1-D line, zonal mean vs. latitude. |
 | `DepthProfile` | Depth Profile | 1-D line, value vs. depth (surface at the top); bias panel below when a reference is available. |
-| `TimeSeries` | 📈 Time Series | 1-D line over time. |
-| `AnnualCycle` | 📅 Annual Cycle | 1-D line, monthly climatology. |
-| `DiurnalCycle` | 🌅 Diurnal Cycle | 1-D line, hourly climatology (local solar time). |
-| `Hovmoller` | 🌊 Hovmöller | 2-D time × space heatmap. |
-| `QBO` | 🌀 QBO | 2-D time × pressure (equatorial zonal wind). |
-| `Histogram` | 📊 Histogram | Distribution histogram. |
-| `Scalar` | 📊 Scalar | Horizontal bar chart (0-D values). |
+| `TimeSeries` | Time Series | 1-D line over time. |
+| `AnnualCycle` | Annual Cycle | 1-D line, monthly climatology. |
+| `DiurnalCycle` | Diurnal Cycle | 1-D line, hourly climatology (local solar time). |
+| `Hovmoller` | Hovmöller | 2-D time × space heatmap. |
+| `QBO` | QBO | 2-D time × pressure (equatorial zonal wind). |
+| `Histogram` | Histogram | Distribution histogram. |
+| `Scalar` | Scalar | Horizontal bar chart (0-D values). |
 
 Multi-panel figures have linked zoom: box-zooming or panning one panel of a
 `Map`, `ZonalProfile`, or `QBO` figure applies the same view to its sibling

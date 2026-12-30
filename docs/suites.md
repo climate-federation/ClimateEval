@@ -105,8 +105,8 @@ diagnostics (maps, zonal lines and profiles, annual and diurnal cycles,
 histograms) have no time dimension, so each side is simply averaged over its own
 window. For time-series diagnostics, both series are restricted
 to their common period, which is logged; with no common period the metric fails
-like any other metric error (`fail_on_metric_error`). The raw output keeps each series over its own period.
-The `variables` table gets a `reference_timerange` column, but only if some
+like any other metric error (`fail_on_metric_error`). The raw output keeps each
+series over its own period. The `variables` table gets a `reference_timerange` column, but only if some
 variable sets the option, so existing outputs keep their columns.
 
 ```yaml
@@ -223,24 +223,35 @@ variables and references each one uses.
 
 ## Available diagnostics
 
-Use these class paths in the `diagnostic:` field. **Simple** diagnostics
-(`climateeval.diags.simple.*`): `Map`, `ZonalLine`, `ZonalProfileAirPressure`,
-`AnnualMeanTimeSeries`, `AnnualCycle`, `AnnualCycleSpatialDistribution`,
-`DiurnalCycle`, `Histogram`, `Hovmoller`, `QBO`, `Nino34`,
-`SeaIceAreaAnnualCycle`, `SeaIceAreaTimeSeries`, `SeaIceExtentAnnualCycle`,
-`SeaIceExtentTimeSeries`, `LandTotalAnnualCycle`, `LandTotalTimeSeries`,
-`LandMap`, `LandAnnualCycleSpatialDistribution`, `AMOCTimeSeries`,
-`OceanHeatContentTimeSeries`, `HadleyCellEdge`, `EddyDrivenJetLatitude`,
-`WalkerCirculationStrength`, `PrecipitationStatistics` (options such as `hemisphere` and `aggregation` go
-in the variable's `diagnostic_kwargs`; see the header of
-`Tier3_circulation.yml`). **Complex** diagnostics
-(`climateeval.diags.complex.*`): `ECS`, `TEMDiagnostic`,
-`LandOceanWarmingRatio`, `ArcticAmplification`, `MeridionalHeatTransport`,
-`EnergyBalance`, `BudgetClosure`, `ClausiusClapeyronScaling`,
-`ClearSkyLongwaveFeedback`, `PrecipitationBuoyancy`, `GeostrophicBalance`,
-`MJOEastWestPowerRatio`, `MSUTemperature`, `InversionStrength`, `ITCZEnergyFluxEquator`, `BjerknesCompensation`,
-`ENSOTeleconnectionPatterns`, `ChlorophyllDriverCoupling`, `Amip4xCO2ERF`, `GFMIPPatchFeedback`,
-`AerosolERF`.
+Use these class paths in the `diagnostic:` field.
+
+**Simple** diagnostics (`climateeval.diags.simple.*`) evaluate one variable at a
+time against a reference:
+
+| Group | Diagnostics |
+|---|---|
+| Maps and profiles | `Map`, `TrendMap`, `ZonalLine`, `ZonalProfileAirPressure`, `DepthProfile` |
+| Time series and cycles | `AnnualMeanTimeSeries`, `MeanTimeSeries`, `TimeSeriesNoPreprocessing`, `AnnualCycle`, `AnnualCycleSpatialDistribution` (metrics only), `DiurnalCycle`, `Hovmoller` |
+| Distributions and rain | `Histogram`, `PrecipitationStatistics` |
+| Atmospheric circulation | `QBO`, `HadleyCellEdge`, `EddyDrivenJetLatitude`, `WalkerCirculationStrength` |
+| Ocean | `Nino34`, `AMOCTimeSeries`, `AMOCDepthProfile`, `OceanHeatContentTimeSeries`, `OceanHeatTransportZonal`, `AtlanticHeatTransportTimeseries`, `ACCTransportZonalTransect`, `SshGradient` |
+| Sea ice | `SeaIceAreaAnnualCycle`, `SeaIceAreaTimeSeries`, `SeaIceExtentAnnualCycle`, `SeaIceExtentTimeSeries` |
+| Land | `LandTotalAnnualCycle`, `LandTotalTimeSeries`, `LandMap`, `LandAnnualCycleSpatialDistribution` |
+
+The options of the circulation and rain diagnostics (such as `hemisphere` and
+`aggregation`) go in the variable's `diagnostic_kwargs`; see the header of
+[`Tier3_circulation.yml`](../src/climateeval/suites/Tier3_circulation.yml).
+
+**Complex** diagnostics (`climateeval.diags.complex.*`) combine several variables
+or experiments:
+
+| Group | Diagnostics |
+|---|---|
+| Energy and water budgets | `EnergyBalance`, `BudgetClosure`, `MeridionalHeatTransport`, `BjerknesCompensation`, `ITCZEnergyFluxEquator` |
+| Sensitivity, forcing and feedbacks | `ECS`, `LandOceanWarmingRatio`, `ArcticAmplification`, `Amip4xCO2ERF`, `AerosolERF`, `GFMIPPatchFeedback`, `ClearSkyLongwaveFeedback` |
+| Thermodynamics | `ClausiusClapeyronScaling`, `PrecipitationBuoyancy`, `MSUTemperature`, `InversionStrength` |
+| Dynamics and variability | `TEMDiagnostic`, `GeostrophicBalance`, `MJOEastWestPowerRatio`, `ENSOTeleconnectionPatterns` |
+| Biogeochemistry | `ChlorophyllDriverCoupling` |
 
 How each renders in a report (and its coordinate columns) is summarised in
 [Reporting](reporting.md#figure-types).
