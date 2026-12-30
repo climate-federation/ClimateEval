@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+from typing import TYPE_CHECKING
 
 import cf_units
 import numpy as np
@@ -14,6 +15,11 @@ from climateeval._variable import VARIABLES
 from climateeval.data import DataSourceInformation
 from climateeval.diags import _physics
 from climateeval.diags.complex import InversionStrength, MSUTemperature
+
+if TYPE_CHECKING:
+    import pandas as pd
+
+    from climateeval.diags import DiagnosticOutput
 
 # The "2x2" grid the diagnostics regrid to: using it makes the regridding exact
 LAT = np.arange(-89.0, 90.0, 2.0)
@@ -167,7 +173,8 @@ def _ta_cube(profile: np.ndarray, ps: float) -> Cube:
     )
 
 
-def _table(output: object) -> object:
+def _table(output: DiagnosticOutput) -> pd.DataFrame:
+    assert output.raw_output is not None
     return output.raw_output.execute().sort_values("time").reset_index(drop=True)
 
 
@@ -248,6 +255,7 @@ def test_msu_gridded_annual_and_other_data_key() -> None:
 
     output = diagnostic.get_output({"amip": cubes}, INFORMATION)
 
+    assert output.raw_output is not None
     table = output.raw_output.execute()
     assert {"data_id", "data_type", "time", "tmt"} <= set(table.columns)
     assert {"latitude", "longitude"} <= set(table.columns)
@@ -293,6 +301,29 @@ def test_msu_uses_the_land_fraction_when_present() -> None:
     )[0]
     np.testing.assert_allclose(land["tlt"], expected_land, atol=5e-3)
     assert not np.allclose(land["tlt"], ocean["tlt"], atol=1e-3)
+
+
+def test_msu_land_fraction_masked_over_the_ocean() -> None:
+    """Masked means no land (it gave 0 K, so a much too cold tropical mean)."""
+    ps = 101325.0
+    fraction = np.ma.masked_all((LAT.size, LON.size), dtype=np.float32)
+    fraction[:, : LON.size // 2] = 100.0
+    sftlf = Cube(
+        fraction,
+        var_name="sftlf",
+        units="%",
+        dim_coords_and_dims=[(_lat_coord(), 0), (_lon_coord(), 1)],
+    )
+    cubes = CubeList(
+        [
+            _ta_cube(np.full(PLEV.size, 250.0), ps),
+            _surface_cube("ts", 250.0, "K"),
+            _surface_cube("ps", ps, "Pa"),
+            sftlf,
+        ],
+    )
+    table = _table(MSUTemperature("msu").get_output({"data": cubes}, INFORMATION))
+    np.testing.assert_allclose(table["tlt"], 250.0, atol=1e-3)
 
 
 def test_msu_invalid_options() -> None:
@@ -361,10 +392,11 @@ def test_inversion_strength_gridded_with_tas_and_sea_mask_option() -> None:
     cubes = _eis_inputs(rh=None)
     cubes.append(_surface_cube("tas", 288.0, "K"))
 
-    table = (
-        InversionStrength("eis", surface_temperature="tas")
-        .get_output({"data": cubes}, INFORMATION)
-        .raw_output.execute()
+    table = _table(
+        InversionStrength("eis", surface_temperature="tas").get_output(
+            {"data": cubes},
+            INFORMATION,
+        ),
     )
 
     assert len(table) == N_MONTHS * LAT.size * LON.size

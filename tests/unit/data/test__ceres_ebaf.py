@@ -1,8 +1,18 @@
 from __future__ import annotations
 
-import pytest
+from typing import TYPE_CHECKING
 
+import iris
+import numpy as np
+import pytest
+from iris.coords import DimCoord
+from iris.cube import Cube
+
+from climateeval import Variable
 from climateeval.data import CERESEBAF, DataSourceInformation
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 @pytest.fixture
@@ -23,11 +33,7 @@ def test_data_source(data_source: CERESEBAF) -> None:
 # -- the cloud radiative effect: EBAF's own where staged -----------------------
 
 
-def _flux_cube(var_name: str, value: float):  # noqa: ANN202
-    import numpy as np
-    from iris.coords import DimCoord
-    from iris.cube import Cube
-
+def _flux_cube(var_name: str, value: float) -> Cube:
     time = DimCoord(
         np.array([15.5, 45.0, 74.5]),
         var_name="time",
@@ -64,14 +70,18 @@ def _flux_cube(var_name: str, value: float):  # noqa: ANN202
     )
 
 
-def _stage_flux(root, data_source, var_name: str, value: float) -> None:  # noqa: ANN001
-    import iris
-
+def _stage_flux(
+    root: Path,
+    data_source: CERESEBAF,
+    var_name: str,
+    value: float,
+) -> None:
     directory = root / data_source.id / "mon" / var_name
     directory.mkdir(parents=True)
     iris.save(
         _flux_cube(var_name, value),
-        directory / f"obs4MIPs_CERES-EBAF-4-2-1_Amon_{var_name}_mon_20010116-20010316.nc",
+        directory
+        / f"obs4MIPs_CERES-EBAF-4-2-1_Amon_{var_name}_mon_20010116-20010316.nc",
     )
 
 
@@ -79,16 +89,14 @@ def _stage_flux(root, data_source, var_name: str, value: float) -> None:  # noqa
     ("var_name", "published", "all_sky", "clear_sky"),
     [("lwcre", "rltcre", "rlut", "rlutcs"), ("swcre", "rstcre", "rsut", "rsutcs")],
 )
-def test_cloud_radiative_effect_is_the_published_one_where_staged(
+def test_cloud_radiative_effect_is_the_published_one_where_staged(  # noqa: PLR0913
     data_source: CERESEBAF,
-    tmp_path,  # noqa: ANN001
+    tmp_path: Path,
     var_name: str,
     published: str,
     all_sky: str,
     clear_sky: str,
 ) -> None:
-    from climateeval import Variable
-
     # Clear-scene minus all-sky would give 28; EBAF's own effect is 26.
     _stage_flux(tmp_path, data_source, all_sky, 240.0)
     _stage_flux(tmp_path, data_source, clear_sky, 268.0)
@@ -105,9 +113,10 @@ def test_cloud_radiative_effect_is_the_published_one_where_staged(
     assert published in own.attributes["cloud_radiative_effect"]
 
 
-def test_published_cre_does_not_touch_the_fluxes(data_source: CERESEBAF, tmp_path) -> None:  # noqa: ANN001
-    from climateeval import Variable
-
+def test_published_cre_does_not_touch_the_fluxes(
+    data_source: CERESEBAF,
+    tmp_path: Path,
+) -> None:
     _stage_flux(tmp_path, data_source, "rlut", 240.0)
     _stage_flux(tmp_path, data_source, "rltcre", 26.0)
     cube = data_source.get_cube(

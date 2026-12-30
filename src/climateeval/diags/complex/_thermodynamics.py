@@ -97,7 +97,7 @@ class _GriddedThermodynamicDiagnostic(ComplexDiagnostic):
             msg = f"'aggregation' must be one of {_AGGREGATIONS}, got '{aggregation}'"
             raise ValueError(msg)
         super().__init__(name, grid=grid, **kwargs)
-        self._required_data_keys = (data_key,)
+        self._required_data_keys = (data_key,)  # type: ignore[misc]
         self._data_key = data_key
         self._spatial = spatial
         self._lat_range = (float(lat_range[0]), float(lat_range[1]))
@@ -281,9 +281,11 @@ class MSUTemperature(_GriddedThermodynamicDiagnostic):
                 Variable("sftlf", "sftlf", "fx", landsea_mask=self._landsea_mask),
             )
         except Exception as exc:  # noqa: BLE001
-            logger.debug(f"No land fraction for MSU weighting, using ocean ({exc})")
+            logger.info(f"No land fraction for MSU weighting, using ocean ({exc})")
             return None
-        return np.clip(cube_to_array(cube, "latitude", "longitude") / 100.0, 0.0, 1.0)
+        # Models often mask the land fraction over the ocean
+        fraction = np.nan_to_num(cube_to_array(cube, "latitude", "longitude") / 100.0)
+        return np.clip(fraction, 0.0, 1.0)
 
     def _calculate_raw_output(
         self,
@@ -397,10 +399,12 @@ class InversionStrength(_GriddedThermodynamicDiagnostic):
         level = VerticalLevel("air_pressure", "Pa", 70000.0)
         inputs = {
             "t700": self._regridded_cube(
-                data, self._variable("ta", vertical_level=level),
+                data,
+                self._variable("ta", vertical_level=level),
             ),
             "tsfc": self._regridded_cube(
-                data, self._variable(self._surface_temperature),
+                data,
+                self._variable(self._surface_temperature),
             ),
             "ps": self._regridded_cube(data, self._variable("ps")),
         }

@@ -17,7 +17,7 @@ nor in the regridded means. Data without a land fraction is skipped.
 from __future__ import annotations
 
 import warnings
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import dask.array as da
 import ibis
@@ -377,11 +377,15 @@ class LandDiagnostic(SimpleDiagnostic):
 class _LandTotalDiagnostic(LandDiagnostic):
     """Base class of land total diagnostics (output in ``Pg yr-1``)."""
 
-    def _get_variables_table(self, variables: Iterable[Variable]) -> ibis.Table:
+    def _get_variables_table(
+        self,
+        variables: Iterable[Variable],
+        **kwargs: Any,
+    ) -> ibis.Table:
         """Get variables table with the units of the land totals."""
         return (
             super()
-            ._get_variables_table(variables)
+            ._get_variables_table(variables, **kwargs)
             .mutate(units=ibis.literal(_LAND_TOTAL_UNITS))
         )
 

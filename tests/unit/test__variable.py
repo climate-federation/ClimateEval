@@ -427,7 +427,10 @@ def test_amip_comparison_variables(
     assert [c.var_name for c in variable.coordinates] == ["time", "lat", "lon"]
 
 
-@pytest.mark.parametrize("var_name", ["tlt", "tmt", "tls", "eis", "lts", "hurs", "huss"])
+@pytest.mark.parametrize(
+    "var_name",
+    ["tlt", "tmt", "tls", "eis", "lts", "hurs", "huss"],
+)
 def test_new_atmospheric_variables_use_amon(var_name: str) -> None:
     assert Variable(var_name, var_name, "mon").cmip6_table_id == "Amon"
 

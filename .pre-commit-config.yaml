@@ -4,6 +4,7 @@
 exclude: |
   (?x)^(
     pixi.lock|
+    src/climateeval/diags/data/.*|
     scripts/.*
   )$
 

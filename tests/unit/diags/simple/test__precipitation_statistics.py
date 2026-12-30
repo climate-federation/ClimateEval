@@ -241,6 +241,7 @@ def test_get_output_layout() -> None:
 
     output = diagnostic.get_output(CubeList([_pr_cube(data)]), INFORMATION)
 
+    assert output.raw_output is not None
     table = output.raw_output.execute().sort_values("time").reset_index(drop=True)
     assert list(table.columns) == [
         "data_id",

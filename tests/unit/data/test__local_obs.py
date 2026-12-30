@@ -22,13 +22,14 @@ from climateeval.data import (
     DataSourceInformation,
     GPCPDaily,
     HadGHCND,
-    LocalObservationDataSource,
     RSSPrw,
 )
 from climateeval.exceptions import DownloadError, MissingDataError
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from climateeval.data import LocalObservationDataSource
 
 # Class, data source ID, and the (variable, frequency) pairs it serves
 _PRODUCTS = [

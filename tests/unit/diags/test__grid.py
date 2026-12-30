@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from iris.cube import CubeList
@@ -31,7 +31,7 @@ def _lat_lon_shape(cube: Cube) -> tuple[int, int]:
     )
 
 
-def _map(variable: Variable, **kwargs: str) -> Map:
+def _map(variable: Variable, **kwargs: Any) -> Map:
     return Map("map", {variable: SimpleDiagnosticInputData(reference=None)}, **kwargs)
 
 

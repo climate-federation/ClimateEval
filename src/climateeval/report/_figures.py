@@ -363,7 +363,7 @@ def _plot_hlines(figure: go.Figure, variables_df: pd.DataFrame, var_id: str) -> 
     """
     variables_row = _variable_row(var_id, variables_df)
     for col in ("reasonable_min", "reasonable_max"):
-        if col not in variables_row:
+        if variables_row.empty or col not in variables_row:
             continue
         val = variables_row[col].array[0]
         if np.isnan(val):

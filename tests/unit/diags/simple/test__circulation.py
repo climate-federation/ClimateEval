@@ -317,6 +317,7 @@ def test_get_output_layout_of_a_circulation_index() -> None:
 
     output = diagnostic.get_output(CubeList([_psl_cube()]), information)
 
+    assert output.raw_output is not None
     table = output.raw_output.execute()
     assert list(table.columns) == ["data_id", "data_type", "time", "walker"]
     assert set(table["data_type"]) == {"to_benchmark"}

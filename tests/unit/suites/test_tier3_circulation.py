@@ -28,6 +28,7 @@ def test_diagnostics_load(suite: Suite) -> None:
 
 def test_hemisphere_options_reach_the_variables(suite: Suite) -> None:
     diagnostic = suite._get_diagnostics()["HadleyCellEdge"]
+    assert isinstance(diagnostic, HadleyCellEdge)
 
     options = {v.id: v.diagnostic_kwargs for v in diagnostic._variables}
 

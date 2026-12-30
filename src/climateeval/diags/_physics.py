@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import functools
 from importlib import resources
+from typing import Any
 
 import numpy as np
 from scipy import stats
@@ -457,8 +458,8 @@ EARTH_RADIUS = 6.371e6
 
 _HEMISPHERE_SIGN = {"north": 1.0, "south": -1.0}
 _MIN_FIT_POINTS = 3
-_FULL_CIRCLE = 360.0
 """Fewest points a quadratic is fitted through."""
+_FULL_CIRCLE = 360.0
 
 
 def _hemisphere_sign(hemisphere: str) -> float:
@@ -833,7 +834,7 @@ _MSU_TABLE_STEM = "std_atmosphere_wt_function_chan_"
 def load_msu_weighting_function(
     channel: str,
     surface: str = "ocean",
-) -> dict[str, np.ndarray | float]:
+) -> dict[str, Any]:
     """Load a vendored RSS static MSU/AMSU temperature weighting function.
 
     The tables are the published instrument characteristics of Remote Sensing
@@ -1028,7 +1029,8 @@ def msu_weighted_temperature(  # noqa: PLR0913
         troposphere (``"tmt"``), troposphere/stratosphere (``"tts"``) or lower
         stratosphere (``"tls"``).
     land_fraction:
-        Land fraction (0-1), shape ``S`` or broadcastable; None for ocean.
+        Land fraction (0-1), shape ``S`` or broadcastable; None for ocean. NaN
+        gives NaN.
 
     Returns
     -------
@@ -1053,10 +1055,10 @@ def msu_weighted_temperature(  # noqa: PLR0913
         )
         raise ValueError(msg)
     if land_fraction is None:
-        blend = (("ocean", np.ones(ts.shape)),)
+        blend = [("ocean", np.ones(ts.shape))]
     else:
         land = np.broadcast_to(np.asarray(land_fraction, dtype=float), ts.shape)
-        blend = (("land", land), ("ocean", 1.0 - land))
+        blend = [("land", land), ("ocean", 1.0 - land)]
     valid = np.isfinite(ta)
     ta_filled = np.where(valid, ta, 0.0)
     result = np.zeros(ts.shape)
@@ -1069,13 +1071,15 @@ def msu_weighted_temperature(  # noqa: PLR0913
             numerator = numerator + surface_weight * ts
         with np.errstate(invalid="ignore", divide="ignore"):
             brightness = np.where(total > 0.0, numerator / total, np.nan)
-        result = result + np.where(fraction > 0.0, fraction * brightness, 0.0)
+        # A surface type without any share must not contribute its NaN; a NaN
+        # fraction in contrast has to give NaN
+        result = result + np.where(fraction == 0.0, 0.0, fraction * brightness)
     return np.where(np.isfinite(ts) & np.isfinite(ps), result, np.nan)
 
 
 def potential_temperature(
-    temperature: np.ndarray,
-    pressure: np.ndarray,
+    temperature: np.ndarray | float,
+    pressure: np.ndarray | float,
     reference_pressure: float = REFERENCE_PRESSURE,
 ) -> np.ndarray:
     """Potential temperature ``theta = T (p_0 / p)^(R_d / c_p)``.
@@ -1101,7 +1105,7 @@ def potential_temperature(
     )
 
 
-def saturation_vapor_pressure(temperature: np.ndarray) -> np.ndarray:
+def saturation_vapor_pressure(temperature: np.ndarray | float) -> np.ndarray:
     """Saturation vapour pressure over liquid water (Bolton, 1980, MWR).
 
     ``e_s = 611.2 exp(17.67 (T - 273.15) / (T - 29.65))`` Pa.
@@ -1122,8 +1126,8 @@ def saturation_vapor_pressure(temperature: np.ndarray) -> np.ndarray:
 
 
 def moist_adiabatic_theta_gradient(
-    temperature: np.ndarray,
-    pressure: np.ndarray,
+    temperature: np.ndarray | float,
+    pressure: np.ndarray | float,
 ) -> np.ndarray:
     """Moist-adiabatic potential-temperature gradient (K m-1).
 

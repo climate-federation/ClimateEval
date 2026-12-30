@@ -102,11 +102,9 @@ metrics, no reference row for that variable). Two opt-in options relax this for
 When the windows differ the metrics are computed as follows. Time-mean
 diagnostics (maps, zonal lines and profiles, annual and diurnal cycles,
 histograms) have no time dimension, so each side is simply averaged over its own
-window. For time-series diagnostics, whose model and reference series then have
-different lengths (this used to be a metric error), both series are restricted
+window. For time-series diagnostics, both series are restricted
 to their common period, which is logged; with no common period the metric fails
-like any other metric error (`fail_on_metric_error`). Series of equal length are
-never touched. The raw output keeps each series over its own period.
+like any other metric error (`fail_on_metric_error`). The raw output keeps each series over its own period.
 The `variables` table gets a `reference_timerange` column, but only if some
 variable sets the option, so existing outputs keep their columns.
 

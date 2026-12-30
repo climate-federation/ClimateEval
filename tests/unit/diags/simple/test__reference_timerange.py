@@ -276,11 +276,30 @@ def test_time_series_metrics_use_common_period() -> None:
     metrics = output.metrics.to_pandas()
     assert len(metrics) == 1
     assert np.isfinite(metrics["weighted_rmse"]).all()
+    assert output.raw_output is not None
     raw = output.raw_output.to_pandas()
     assert raw.groupby("data_type")["time"].count().to_dict() == {
         "reference": 6,
         "to_benchmark": 16,
     }
+
+
+def test_time_series_of_equal_length_but_different_period() -> None:
+    """The same data must agree perfectly, whatever the two windows are."""
+    variable = Variable("tas", "tas", "mon", timerange="19980101/20031231")
+    diag = _diag(
+        AnnualMeanTimeSeries,
+        variable=variable,
+        reference_timerange="20000101/20051231",
+    )
+    output = diag.get_output(
+        # The reference is the same linear trend, but its record starts in 2000
+        CubeList([make_cube(1998, 2003, offset=76.0)]),
+        DataSourceInformation(name="model", category="CMIP6"),
+    )
+    assert output.metrics is not None
+    (rmse,) = output.metrics.to_pandas()["weighted_rmse"]
+    assert rmse == pytest.approx(0.0, abs=1e-3)
 
 
 def test_time_series_without_common_period_is_a_metric_error() -> None:

@@ -51,6 +51,18 @@ def test_vendored_tables_are_complete(channel: str, surface: str) -> None:
     assert atmosphere + table["surface_weight"] == pytest.approx(1.0, abs=1.5e-2)
 
 
+def test_undefined_land_fraction_is_not_zero_kelvin() -> None:
+    brightness = _physics.msu_weighted_temperature(
+        np.full((PLEV19.size, 3), 270.0),
+        PLEV19,
+        np.full(3, 270.0),
+        np.full(3, 101325.0),
+        "tlt",
+        land_fraction=np.array([0.0, 1.0, np.nan]),
+    )
+    np.testing.assert_allclose(brightness, [270.0, 270.0, np.nan])
+
+
 def test_published_surface_weights() -> None:
     # Values quoted in the headers of the RSS files
     expected = {

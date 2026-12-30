@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 import ibis
+import numpy as np
 import pandas as pd
 from esmvalcore.preprocessor import distance_metric
 from iris import Constraint
@@ -31,6 +32,7 @@ from climateeval.exceptions import MetricError, MissingDataError
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from iris.coords import DimCoord
     from iris.cube import Cube, CubeList
     from xarray import Dataset
 
@@ -47,6 +49,23 @@ class _IntermediateDiagnosticOutput:
 
     raw_output: list[ibis.Table]
     metrics: list[ibis.Table]
+
+
+def _starts_differ(time: DimCoord, other: DimCoord) -> bool:
+    """Check if two time axes of the same length start at different steps.
+
+    Dates are compared as fractional years, which works across calendars. Less
+    than 3/4 of a time step is the same step with another convention (e.g. the
+    middle or the end of the month).
+    """
+
+    def years(coord: DimCoord) -> np.ndarray:
+        dates = coord.units.num2date(coord.points)
+        return np.array([d.year + (d.month - 1 + (d.day - 1) / 31) / 12 for d in dates])
+
+    points, other_points = years(time), years(other)
+    step = np.diff(points).mean() if points.size > 1 else 1.0
+    return bool(abs(points[0] - other_points[0]) > 0.75 * step)
 
 
 class SimpleDiagnostic(Diagnostic):
@@ -330,11 +349,11 @@ class SimpleDiagnostic(Diagnostic):
     def _align_time(self, cube: Cube, reference_cube: Cube) -> tuple[Cube, Cube]:
         """Restrict two time series to their common period.
 
-        Only acts if both cubes have a time dimension of different length, which
-        happens when the reference has its own (``reference_timerange``) or a
-        clipped (``clip_reference_timerange``) window. Time-mean diagnostics
-        have no time dimension and are not affected: their model and reference
-        windows may differ freely. Equal-length series are never touched.
+        Acts if the two series differ in length, or if they have the same length
+        but start at different times because the reference has its own window
+        (``reference_timerange`` or ``clip_reference_timerange``). Time-mean
+        diagnostics have no time dimension and are not affected: their model and
+        reference windows may differ freely.
 
         Raises
         ------
@@ -346,7 +365,10 @@ class SimpleDiagnostic(Diagnostic):
         if not all(coords):
             return cube, reference_cube
         time, ref_time = (c[0] for c in coords)
-        if time.shape == ref_time.shape:
+        own_window = self._reference_timeranges or self._clip_reference_timerange
+        if time.shape == ref_time.shape and not (
+            own_window and _starts_differ(time, ref_time)
+        ):
             return cube, reference_cube
 
         def key(date: Any) -> tuple[int, int, int]:

@@ -33,7 +33,8 @@ def test_wet_day_fraction_and_sdii_of_gamma_rain(gamma_rain: np.ndarray) -> None
     assert _physics.sdii(gamma_rain) == pytest.approx(7.0, rel=0.01)
     # A higher threshold removes the light end only
     assert _physics.wet_day_fraction(
-        gamma_rain, threshold=5.0,
+        gamma_rain,
+        threshold=5.0,
     ) < _physics.wet_day_fraction(
         gamma_rain,
     )
@@ -146,7 +147,8 @@ def test_frequency_plus_dry_is_one_and_amount_integrates_to_mean(
     # All rain is at least 1 mm day-1 > r_min, so nothing is lost below the lowest bin
     integral = np.sum(amount * np.diff(np.log(edges)))
     assert integral == pytest.approx(
-        gamma_rain[gamma_rain >= 1.0].mean() * WET_PROBABILITY, rel=0.01,
+        gamma_rain[gamma_rain >= 1.0].mean() * WET_PROBABILITY,
+        rel=0.01,
     )
     assert integral == pytest.approx(
         np.sum(gamma_rain[gamma_rain >= edges[0]]) / gamma_rain.size,
@@ -263,7 +265,10 @@ def test_regress_on_index_nan_handling_and_many_statistics() -> None:
     index_gaps = index.copy()
     index_gaps[7] = np.nan
 
-    slope, intercept, stderr = _physics.regress_on_index(stat, index_gaps)
+    slope, intercept, stderr = map(
+        np.asarray,
+        _physics.regress_on_index(stat, index_gaps),
+    )
 
     assert slope.shape == intercept.shape == stderr.shape == (2,)
     np.testing.assert_allclose(slope, [2.0, -3.0], atol=0.02)
@@ -278,7 +283,7 @@ def test_regress_on_index_too_few_points_and_errors() -> None:
         np.array([1.0, 2.0, np.nan, np.nan]),
         np.array([0.0, 1.0, 2.0, 3.0]),
     )
-    assert np.isnan([slope, intercept, stderr]).all()
+    assert np.isnan(np.array([slope, intercept, stderr], dtype=float)).all()
     slope, _, _ = _physics.regress_on_index(np.ones(5), np.arange(5.0))
     assert slope == pytest.approx(0.0)  # constant statistic: zero slope
     with pytest.raises(ValueError, match="differ in length"):
