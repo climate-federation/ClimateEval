@@ -30,10 +30,20 @@ python scripts/gen_variables_doc.py
 | `amip_4xco2_erf` | Fixed-SST Effective Radiative Forcing of Quadrupled CO2 |  | `W m-2` | `atmos` |  |  |
 | `amoc` | AMOC at the Rapid array (26.5 N) |  | `kg s-1` | `ocean` | `time` | yes |
 | `arctic_amplification` | Arctic Amplification Factor |  | `1` | `atmos` |  |  |
+| `areacella` | Grid-Cell Area for Atmospheric Grid Variables | `cell_area` | `m2` | `atmos` | `lat lon` |  |
 | `asr` | Absorbed shortwave radiation |  | `W m-2` | `atmos` | `time lat lon` | yes |
 | `atmospheric_energy_residual` | Atmospheric Energy Budget Residual |  | `W m-2` | `atmos` |  |  |
 | `bjerknes_correlation` | Bjerknes Compensation Correlation |  | `1` | `atmos` |  |  |
 | `chl` | Mass Concentration of Total Phytoplankton Expressed as Chlorophyll in Sea Water | `mass_concentration_of_phytoplankton_expressed_as_chlorophyll_in_sea_water` | `kg m-3` | `ocnBgchem` | `time olevel lat lon` |  |
+| `chl_mld_corr_lag0` | Chlorophyll-Mixed-Layer-Depth Correlation at Lag Zero (Global) |  | `1` | `ocnBgchem` |  |  |
+| `chl_mld_coupling_corr` | Chlorophyll-Mixed-Layer-Depth Coupling Correlation with Observations |  | `1` | `ocnBgchem` |  |  |
+| `chl_mld_peak_lag` | Lag of the Strongest Chlorophyll-Mixed-Layer-Depth Correlation (Global) |  | `month` | `ocnBgchem` |  |  |
+| `chl_mld_seasonal_coupling_corr` | Seasonal Chlorophyll-Mixed-Layer-Depth Coupling Correlation with Observations |  | `1` | `ocnBgchem` |  |  |
+| `chl_siconc_coupling_corr` | Chlorophyll-Sea-Ice Coupling Correlation with Observations |  | `1` | `ocnBgchem` |  |  |
+| `chl_sst_corr_lag0` | Chlorophyll-SST Correlation at Lag Zero (Global) |  | `1` | `ocnBgchem` |  |  |
+| `chl_sst_coupling_corr` | Chlorophyll-SST Coupling Correlation with Observations |  | `1` | `ocnBgchem` |  |  |
+| `chl_sst_peak_lag` | Lag of the Strongest Chlorophyll-SST Correlation (Global) |  | `month` | `ocnBgchem` |  |  |
+| `chl_sst_seasonal_coupling_corr` | Seasonal Chlorophyll-SST Coupling Correlation with Observations |  | `1` | `ocnBgchem` |  |  |
 | `cl` | Percentage Cloud Cover | `cloud_area_fraction_in_atmosphere_layer` | `%` | `atmos` | `time alevel lat lon` |  |
 | `clausius_clapeyron_scaling` | Clausius-Clapeyron Scaling of the Water Vapor Path |  | `% K-1` | `atmos` |  |  |
 | `clear_sky_lw_feedback` | Clear-Sky Longwave Feedback Parameter |  | `W m-2 K-1` | `atmos` |  |  |
@@ -47,6 +57,7 @@ python scripts/gen_variables_doc.py
 | `delta_t_land` | Equilibrium Land Warming |  | `K` | `atmos` |  |  |
 | `delta_t_ocean` | Equilibrium Ocean Warming |  | `K` | `atmos` |  |  |
 | `ecs` | Effective Climate Sensitivity |  | `K` | `atmos` |  |  |
+| `eis` | Estimated Inversion Strength |  | `K` | `atmos` | `time lat lon` |  |
 | `energy_flux_equator_lat` | Energy Flux Equator Latitude |  | `degrees_north` | `atmos` |  |  |
 | `enso_teleconnection_corr_pr` | ENSO Precipitation Teleconnection Pattern Correlation |  | `1` | `atmos` |  |  |
 | `enso_teleconnection_corr_ts` | ENSO Temperature Teleconnection Pattern Correlation |  | `1` | `atmos` |  |  |
@@ -56,14 +67,18 @@ python scripts/gen_variables_doc.py
 | `geostrophic_correlation` | Midlatitude Geostrophic Balance Correlation |  | `1` | `atmos` |  |  |
 | `gpp` | Carbon Mass Flux out of Atmosphere Due to Gross Primary Production on Land [kgC m-2 s-1] | `gross_primary_productivity_of_biomass_expressed_as_carbon` | `kg m-2 s-1` | `land` | `time lat lon` |  |
 | `hfbasin` | Northward Ocean Heat Transport | `northward_ocean_heat_transport` | `W` | `ocean` | `time basin lat` |  |
+| `hfds` | Downward Heat Flux at Sea Water Surface | `surface_downward_heat_flux_in_sea_water` | `W m-2` | `ocean` | `time lat lon` |  |
 | `hfls` | Surface Upward Latent Heat Flux | `surface_upward_latent_heat_flux` | `W m-2` | `atmos` | `time lat lon` |  |
 | `hfss` | Surface Upward Sensible Heat Flux | `surface_upward_sensible_heat_flux` | `W m-2` | `atmos` | `time lat lon` |  |
+| `hurs` | Near-Surface Relative Humidity | `relative_humidity` | `%` | `atmos` | `time lat lon` |  |
 | `hus` | Specific Humidity | `specific_humidity` | `1` | `atmos` | `time alevel lat lon` |  |
+| `huss` | Near-Surface Specific Humidity | `specific_humidity` | `1` | `atmos` | `time lat lon` |  |
 | `itcz_efe_correlation` | ITCZ Energy Flux Equator Correlation |  | `1` | `atmos` |  |  |
 | `itcz_efe_slope` | ITCZ Latitude per Cross-Equatorial Energy Transport |  | `degree PW-1` | `atmos` |  |  |
 | `lambda` | Climate Feedback Parameter |  | `W m-2 K-1` | `atmos` |  |  |
 | `lambda_stderr` | Standard Error of Climate Feedback Parameter |  | `W m-2 K-1` | `atmos` |  |  |
 | `land_ocean_warming_ratio` | Land-Ocean Warming Ratio |  | `1` | `atmos` |  |  |
+| `lts` | Lower-Tropospheric Stability |  | `K` | `atmos` | `time lat lon` |  |
 | `lwcre` | TOA Longwave Cloud Radiative Effect |  | `W m-2` | `atmos` | `time lat lon` | yes |
 | `lwp` | Liquid Water Path | `atmosphere_mass_content_of_cloud_liquid_water` | `kg m-2` | `atmos` | `time lat lon` | yes |
 | `mjo_east_west_ratio` | MJO Eastward to Westward Power Ratio |  | `1` | `atmos` |  |  |
@@ -103,6 +118,7 @@ python scripts/gen_variables_doc.py
 | `rtnt` | TOA Net downward Total Radiation |  | `W m-2` | `atmos` | `time lat lon` | yes |
 | `rx1day` | Annual/monthly maximum 1-day precipitation |  | `mm` | `atmos` | `time lat lon` |  |
 | `rx5day` | Annual/monthly maximum 5-day precipitation |  | `mm` | `atmos` | `time lat lon` |  |
+| `sftlf` | Percentage of the Grid Cell Occupied by Land (Including Lakes) | `land_area_fraction` | `%` | `atmos` | `lat lon` |  |
 | `siconc` | Sea-Ice Area Percentage (Ocean Grid) | `sea_ice_area_fraction` | `%` | `sea_ice` | `time lat lon` |  |
 | `so` | Sea Water Salinity | `sea_water_salinity` | `1E-03` | `ocean` | `time olevel lat lon` |  |
 | `sos` | Sea Surface Salinity | `sea_surface_salinity` | `1E-03` | `ocean` | `time lat lon` |  |
@@ -115,6 +131,9 @@ python scripts/gen_variables_doc.py
 | `tauu` | Surface Downward Eastward Wind Stress | `surface_downward_eastward_stress` | `Pa` | `atmos` | `time lat lon` |  |
 | `tauv` | Surface Downward Northward Wind Stress | `surface_downward_northward_stress` | `Pa` | `atmos` | `time lat lon` |  |
 | `thetao` | Sea Water Potential Temperature | `sea_water_potential_temperature` | `degC` | `ocean` | `time olevel lat lon` |  |
+| `tls` | Temperature of the Lower Stratosphere (MSU-Equivalent) |  | `K` | `atmos` | `time lat lon` |  |
+| `tlt` | Temperature of the Lower Troposphere (MSU-Equivalent) |  | `K` | `atmos` | `time lat lon` |  |
+| `tmt` | Temperature of the Mid Troposphere (MSU-Equivalent) |  | `K` | `atmos` | `time lat lon` |  |
 | `tnn` | Annual/monthly minimum value of daily minimum temperature |  | `degC` | `atmos` | `time lat lon` |  |
 | `toa_net_drift` | TOA Net Downward Radiation Drift |  | `W m-2 (10 yr)-1` | `atmos` |  |  |
 | `toa_net_mean` | TOA Net Downward Radiation Mean |  | `W m-2` | `atmos` |  |  |

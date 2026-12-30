@@ -31,6 +31,7 @@ from climateeval.report._common import (
     _get_ref_datasets,
     _sort_datasets,
     _var_label,
+    _variable_row,
     _weighted_mean,
 )
 from climateeval.report._db import detect_diag_type, get_var_cols, read_database
@@ -143,7 +144,7 @@ def _plot_reasonable_range(
     var_id: str,
 ) -> None:
     """Draw dashed reasonable_min/reasonable_max guide lines, if defined."""
-    row = variables_df[variables_df["id"] == var_id]
+    row = _variable_row(var_id, variables_df)
     if row.empty:
         return
     for col in ("reasonable_min", "reasonable_max"):

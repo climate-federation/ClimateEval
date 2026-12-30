@@ -22,6 +22,7 @@ from loguru import logger
 from climateeval._config import setup_esmvaltool_config_and_logging
 from climateeval.data._base import DataSource, DataSourceGenerator
 from climateeval.data._utils import DataSourceInformation, facet_to_str
+from climateeval.exceptions import DownloadError
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterable
@@ -30,6 +31,14 @@ if TYPE_CHECKING:
 
 
 logger = logger.opt(colors=True)
+
+
+#: Supplementary variables downloaded with land variables (fluxes are given
+#: per unit land area, so they need the land fraction and the cell area).
+LAND_SUPPLEMENTARIES = ("sftlf", "areacella")
+
+#: Standard name of the land fraction (``sftlf``) attached to land variables.
+LAND_FRACTION_STANDARD_NAME = "land_area_fraction"
 
 
 ESMVALTOOL_INTAKE_DATA_SOURCES = (
@@ -104,11 +113,39 @@ class ESMValToolIntakeDataSource(DataSource):
             },
         )
 
+        dataset = Dataset(**facets)
+        if variable.realm == "land":
+            # Taken from any experiment and member of the same model and grid
+            # if not available for the dataset itself; missing ones are skipped
+            for short_name in LAND_SUPPLEMENTARIES:
+                dataset.add_supplementary(
+                    short_name=short_name,
+                    mip="fx",
+                    frequency="fx",
+                    exp="*",
+                    ensemble="*",
+                )
+
         # Store downloaded data in temporary directory
         tmp_dir = Path(tempfile.TemporaryDirectory().name)
         tmp_dir.mkdir(parents=True, exist_ok=True)
         with _setup_esmvaltool_intake_data_source(tmp_dir):
-            cube = Dataset(**facets).load()
+            if dataset.supplementaries:
+                dataset = next(iter(dataset.from_files()))
+            cube = dataset.load()
+
+        # Land diagnostics cannot use data without a land fraction. Saving it
+        # would cache the gap for good, since cached data is never downloaded
+        # again; failing instead lets a later run retry.
+        if variable.realm == "land" and not cube.ancillary_variables(
+            LAND_FRACTION_STANDARD_NAME,
+        ):
+            msg = (
+                f"No land fraction (sftlf) found for {variable} of {self.id}, "
+                f"which is needed to weight land variables; the data is not "
+                f"stored"
+            )
+            raise DownloadError(msg)
 
         # Save file into data directory
         data_dir = self._get_data_dir(data_root_dir, variable)

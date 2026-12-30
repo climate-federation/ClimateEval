@@ -150,12 +150,77 @@ delta_t_ocean:
   realm: atmos
   standard_name: ""
   units: "K"
+# Not in the CMOR tables: MSU-equivalent temperature and stability measures.
+# ``tlt``/``tmt`` are the MSU/AMSU lower-/mid-tropospheric temperatures
+# (retrieved from satellite radiances, or computed from ``ta`` with the MSU
+# weighting functions); ``eis``/``lts`` are the estimated inversion strength
+# and the lower-tropospheric stability of the lower troposphere.
+eis:
+  coordinates: [time, lat, lon]
+  long_name: Estimated Inversion Strength
+  realm: atmos
+  standard_name: ""
+  units: "K"
 energy_flux_equator_lat:
   coordinates: []
   long_name: Energy Flux Equator Latitude
   realm: atmos
   standard_name: ""
   units: "degrees_north"
+chl_mld_corr_lag0:
+  coordinates: []
+  long_name: Chlorophyll-Mixed-Layer-Depth Correlation at Lag Zero (Global)
+  realm: ocnBgchem
+  standard_name: ""
+  units: "1"
+chl_mld_coupling_corr:
+  coordinates: []
+  long_name: Chlorophyll-Mixed-Layer-Depth Coupling Correlation with Observations
+  realm: ocnBgchem
+  standard_name: ""
+  units: "1"
+chl_mld_peak_lag:
+  coordinates: []
+  long_name: Lag of the Strongest Chlorophyll-Mixed-Layer-Depth Correlation (Global)
+  realm: ocnBgchem
+  standard_name: ""
+  units: month
+chl_mld_seasonal_coupling_corr:
+  coordinates: []
+  long_name: Seasonal Chlorophyll-Mixed-Layer-Depth Coupling Correlation with Observations
+  realm: ocnBgchem
+  standard_name: ""
+  units: "1"
+chl_siconc_coupling_corr:
+  coordinates: []
+  long_name: Chlorophyll-Sea-Ice Coupling Correlation with Observations
+  realm: ocnBgchem
+  standard_name: ""
+  units: "1"
+chl_sst_corr_lag0:
+  coordinates: []
+  long_name: Chlorophyll-SST Correlation at Lag Zero (Global)
+  realm: ocnBgchem
+  standard_name: ""
+  units: "1"
+chl_sst_coupling_corr:
+  coordinates: []
+  long_name: Chlorophyll-SST Coupling Correlation with Observations
+  realm: ocnBgchem
+  standard_name: ""
+  units: "1"
+chl_sst_peak_lag:
+  coordinates: []
+  long_name: Lag of the Strongest Chlorophyll-SST Correlation (Global)
+  realm: ocnBgchem
+  standard_name: ""
+  units: month
+chl_sst_seasonal_coupling_corr:
+  coordinates: []
+  long_name: Seasonal Chlorophyll-SST Coupling Correlation with Observations
+  realm: ocnBgchem
+  standard_name: ""
+  units: "1"
 enso_teleconnection_corr_pr:
   coordinates: []
   long_name: ENSO Precipitation Teleconnection Pattern Correlation
@@ -192,6 +257,18 @@ hfss:
   realm: atmos
   standard_name: surface_upward_sensible_heat_flux
   units: W m-2
+hurs:
+  coordinates: [time, lat, lon]
+  long_name: Near-Surface Relative Humidity
+  realm: atmos
+  standard_name: relative_humidity
+  units: "%"
+huss:
+  coordinates: [time, lat, lon]
+  long_name: Near-Surface Specific Humidity
+  realm: atmos
+  standard_name: specific_humidity
+  units: "1"
 hus:
   coordinates: [time, alevel, lat, lon]
   long_name: Specific Humidity
@@ -216,6 +293,12 @@ land_ocean_warming_ratio:
   realm: atmos
   standard_name: ""
   units: "1"
+lts:
+  coordinates: [time, lat, lon]
+  long_name: Lower-Tropospheric Stability
+  realm: atmos
+  standard_name: ""
+  units: "K"
 mjo_east_west_ratio:
   coordinates: []
   long_name: MJO Eastward to Westward Power Ratio
@@ -444,6 +527,24 @@ toa_net_n_years:
   realm: atmos
   standard_name: ""
   units: "1"
+tls:
+  coordinates: [time, lat, lon]
+  long_name: Temperature of the Lower Stratosphere (MSU-Equivalent)
+  realm: atmos
+  standard_name: ""
+  units: "K"
+tlt:
+  coordinates: [time, lat, lon]
+  long_name: Temperature of the Lower Troposphere (MSU-Equivalent)
+  realm: atmos
+  standard_name: ""
+  units: "K"
+tmt:
+  coordinates: [time, lat, lon]
+  long_name: Temperature of the Mid Troposphere (MSU-Equivalent)
+  realm: atmos
+  standard_name: ""
+  units: "K"
 ts:
   coordinates: [time, lat, lon]
   long_name: Surface Temperature
@@ -487,6 +588,21 @@ zg:
   standard_name: geopotential_height
   units: m
 
+# Fixed fields
+# Source: https://github.com/PCMDI/cmip6-cmor-tables/blob/main/Tables/CMIP6_fx.json
+areacella:
+  coordinates: [lat, lon]
+  long_name: Grid-Cell Area for Atmospheric Grid Variables
+  realm: atmos
+  standard_name: cell_area
+  units: m2
+sftlf:
+  coordinates: [lat, lon]
+  long_name: Percentage of the Grid Cell Occupied by Land (Including Lakes)
+  realm: atmos
+  standard_name: land_area_fraction
+  units: "%"
+
 # Land
 # Source: https://github.com/WCRP-CMIP/cmip7-cmor-tables/blob/main/tables/CMIP7_land.json
 gpp:
@@ -516,6 +632,12 @@ hfbasin:
   realm: ocean
   standard_name: northward_ocean_heat_transport
   units: W
+hfds:
+  coordinates: [time, lat, lon]
+  long_name: Downward Heat Flux at Sea Water Surface
+  realm: ocean
+  standard_name: surface_downward_heat_flux_in_sea_water
+  units: W m-2
 mlotst:
   coordinates: [time, lat, lon]
   long_name: Ocean Mixed Layer Thickness Defined by Sigma T

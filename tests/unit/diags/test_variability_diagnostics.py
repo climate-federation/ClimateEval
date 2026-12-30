@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
 from cf_units import Unit
 from iris.coords import DimCoord
 from iris.cube import Cube, CubeList
+from loguru import logger
 
-from climateeval.data import DataSourceInformation
+from climateeval._utils import get_prepared_cube
+from climateeval.data import DataSource, DataSourceInformation
 from climateeval.diags.complex import (
     BjerknesCompensation,
     ENSOTeleconnectionPatterns,
@@ -28,9 +30,13 @@ from climateeval.diags.complex._variability import (
     standardised,
     zero_crossing_nearest_equator,
 )
+from climateeval.exceptions import DownloadError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
+
+    from climateeval import Variable
 
 N_LAT = 36
 N_LON = 36
@@ -473,4 +479,140 @@ def test_implied_transport_of_the_synthetic_itcz_forcing() -> None:
     assert np.interp(0.0, lats, transport) == pytest.approx(
         CROSS_EQUATORIAL_PER_UNIT_FLUX,
         rel=0.02,
+    )
+
+
+#: The synthetic observations cover the ten years from 1850
+ENSO_OBSERVATION_TIMERANGE = "18500101/18591231"
+
+
+def _observation_source(
+    name: str,
+    observations: CubeList | None,
+    requests: list[tuple[str, str, str]],
+) -> type[DataSource]:
+    """Get an observational data source served from memory.
+
+    Every request is recorded as (source, variable, timerange). With
+    ``observations`` None, the data would need to be downloaded.
+    """
+
+    class Observations(DataSource):
+        _information = DataSourceInformation(name=name, category="observation")
+
+        def download(self, _variable: Variable, _data_root_dir: Path | str) -> Any:
+            raise NotImplementedError
+
+        def get_cube(
+            self,
+            _data_root_dir: Path | str,
+            variable: Variable,
+            *,
+            download_missing_data: bool = True,  # noqa: ARG002
+        ) -> Cube:
+            requests.append((name, variable.var_name, variable.timerange))
+            if observations is None:
+                msg = f"{variable.var_name} of {self.id} would need to be downloaded"
+                raise DownloadError(msg)
+            return get_prepared_cube(observations, variable)
+
+    return Observations
+
+
+def _enso_diagnostic(
+    monkeypatch: pytest.MonkeyPatch,
+    observations: CubeList | None,
+    requests: list[tuple[str, str, str]],
+    *,
+    fail_on_missing_data: bool = True,
+    observation_timerange: str = ENSO_OBSERVATION_TIMERANGE,
+) -> ENSOTeleconnectionPatterns:
+    monkeypatch.setattr(
+        ENSOTeleconnectionPatterns,
+        "_sst_reference",
+        _observation_source("SST", observations, requests),
+    )
+    monkeypatch.setattr(
+        ENSOTeleconnectionPatterns,
+        "_precipitation_reference",
+        _observation_source("Precipitation", observations, requests),
+    )
+    return ENSOTeleconnectionPatterns(
+        "enso_teleconnection_patterns",
+        fail_on_missing_data=fail_on_missing_data,
+        download_missing_data=False,
+        observation_timerange=observation_timerange,
+    )
+
+
+def test_enso_teleconnection_patterns_reads_the_observational_references(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requests: list[tuple[str, str, str]] = []
+    diag = _enso_diagnostic(monkeypatch, _enso_cubes(seed=22), requests)
+
+    row = _row(
+        diag.get_output(
+            {"picontrol": _enso_cubes(seed=21, temperature_sign=-1.0)},
+            _info(),
+        ),
+    )
+
+    # The observed surface temperature pattern is that of the SST product
+    assert requests == [
+        ("SST", "tos", ENSO_OBSERVATION_TIMERANGE),
+        ("Precipitation", "pr", ENSO_OBSERVATION_TIMERANGE),
+    ]
+    assert row["enso_teleconnection_corr_ts"] == pytest.approx(-1.0, abs=0.02)
+    assert row["enso_teleconnection_corr_pr"] == pytest.approx(1.0, abs=0.02)
+
+
+def test_enso_teleconnection_patterns_unobtainable_observations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Missing observations raise with ``fail_on_missing_data``, else warn."""
+    requests: list[tuple[str, str, str]] = []
+    data = {"picontrol": _enso_cubes()}
+    strict = _enso_diagnostic(monkeypatch, None, requests)
+    with pytest.raises(DownloadError, match="tos of observation_SST would need"):
+        strict.get_output(data, _info())
+
+    lenient = _enso_diagnostic(monkeypatch, None, requests, fail_on_missing_data=False)
+    messages: list[str] = []
+    handle = logger.add(lambda message: messages.append(str(message)), level="WARNING")
+    try:
+        row = _row(lenient.get_output(data, _info()))
+    finally:
+        logger.remove(handle)
+    assert row["nino34_std"] > 0.0
+    assert np.isnan(row["enso_teleconnection_corr_ts"])
+    assert np.isnan(row["enso_teleconnection_corr_pr"])
+    assert any("no observed ENSO teleconnection patterns" in m for m in messages)
+
+
+def test_enso_teleconnection_patterns_needs_two_years_of_observations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Observations too short for a regression leave the correlations empty."""
+    requests: list[tuple[str, str, str]] = []
+    diag = _enso_diagnostic(
+        monkeypatch,
+        _enso_cubes(seed=22),
+        requests,
+        observation_timerange="18500101/18501231",
+    )
+    messages: list[str] = []
+    handle = logger.add(lambda message: messages.append(str(message)), level="WARNING")
+    try:
+        row = _row(diag.get_output({"picontrol": _enso_cubes(seed=21)}, _info()))
+    finally:
+        logger.remove(handle)
+
+    assert row["nino34_std"] > 0.0
+    assert np.isnan(row["enso_teleconnection_corr_ts"])
+    assert np.isnan(row["enso_teleconnection_corr_pr"])
+    assert any(
+        "only 12 months are shared between the field and the Nino 3.4 index (at "
+        "least 24 are needed)" in m
+        for m in messages
     )

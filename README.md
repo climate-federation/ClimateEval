@@ -57,7 +57,7 @@ ClimateEval provides the diagnostics behind the
 
 - **Dr. Aytaç Paçal**, University of Tübingen, connAIx Research School for Applied AI, Heilbronn & Tübingen AI Center, Germany
 - **Prof. Dr. Veronika Eyring**, University of Tübingen, connAIx Research School for Applied AI, Heilbronn & Tübingen AI Center, Germany
-- **Prof. Dr. Duncan Watson-Paris**, Scripps Institution of Oceanography, University of California & Halicioglu Data Science Institute, University of California, San Diego, USA
+- **Prof. Dr. Duncan Watson-Parris**, Scripps Institution of Oceanography, University of California & Halicioglu Data Science Institute, University of California, San Diego, USA
 
 See the [contributors page](https://github.com/climate-federation/ClimateEval/graphs/contributors)
 for everyone who has contributed to ClimateEval.
@@ -72,7 +72,7 @@ Full documentation is in [`docs/`](docs/README.md):
 - [Data sources](docs/data-sources.md) and [Output schema](docs/output-schema.md)
 - [Reporting](docs/reporting.md) — the interactive / portable HTML report
 - [Benchmarking your own model (legoESM)](docs/benchmarking-legoesm.md)
-- [Contributing](docs/contributing.md)
+- [Contributing](docs/contributing.md) and [Releasing](docs/releasing.md)
 
 ## Installation from source
 
@@ -111,6 +111,9 @@ environments and troubleshooting. In short:
 Now you can use `pixi shell`/`pixi shell --frozen` to launch a shell in your
 pixi environment or `pixi run ...`/`pixi run --frozen ...` to run commands in
 your pixi environment.
+
+Alternatively, use the container image with Docker or Apptainer, see
+[docs/installation.md](docs/installation.md#containers).
 
 ## Quick start
 

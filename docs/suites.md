@@ -27,6 +27,7 @@ Each variable definition has:
 | `var_name` | yes | CMIP variable name; must exist in [`variables.yml`](variables.md). |
 | `frequency` | yes | Temporal frequency, e.g. `mon`. |
 | `reference_data` | usually | The reference `DataSource` class, e.g. `climateeval.data.ERA5Monthly`. Use [`LocalCMORDataSource`](data-sources.md#locally-staged-cmor-data) to point at your own CMOR-compliant files (e.g. a held-out model, for perfect-model tests). |
+| `reference_timerange` | no | `"YYYYMMDD/YYYYMMDD"`: a window for the reference only; the model and `other_data` keep `timerange`. See [Reference windows](#reference-windows). |
 | `other_data` | no | List of additional `DataSource` classes to show alongside the reference. |
 | `vertical_level` | no | Select a level for 3-D variables: `{coordinate_name, units, value}`. |
 | `units` | no | Override/convert the variable's units, e.g. `mm day-1`. |
@@ -74,6 +75,75 @@ list is evaluated by several diagnostics without repetition:
       frequency: mon
       reference_data: climateeval.data.ERA5Monthly
 ```
+
+## Reference windows
+
+By default one window (`timerange`, set per variable or with
+`variable_kwargs={"timerange": ...}` / `--timerange`) applies to the model and
+to every reference. A reference whose record does not reach the first or last
+**year** of that window raises `MissingDataError`; with
+`fail_on_missing_data=False` it is logged and the reference is dropped (no
+metrics, no reference row for that variable). Two opt-in options relax this for
+**simple** diagnostics; neither changes anything unless set.
+
+- `reference_timerange: "YYYYMMDD/YYYYMMDD"` (per variable, next to
+  `reference_data`; `YYYY` and `YYYYMM` are accepted too) gives the reference,
+  and only the reference, its own window. It is a property of the reference
+  binding and not a `Variable` field, because a `Variable` is also what the
+  model and the other data are loaded with. It can also be passed in
+  `variable_kwargs`, where it overrides the YAML.
+- `clip_reference_timerange: true` (diagnostic kwarg, in the entry's
+  `diagnostic_kwargs` or `Suite(diagnostic_kwargs=...)`): a reference that only
+  partly covers its window is clipped to the overlap instead of being dropped,
+  and the window it was given is logged (`INFO`). A reference with no overlap
+  at all is still missing data. Clipping reads the reference's whole record
+  before clipping, so it costs more than the plain path and is only attempted
+  after the strict check fails.
+
+When the windows differ the metrics are computed as follows. Time-mean
+diagnostics (maps, zonal lines and profiles, annual and diurnal cycles,
+histograms) have no time dimension, so each side is simply averaged over its own
+window. For time-series diagnostics, both series are restricted
+to their common period, which is logged; with no common period the metric fails
+like any other metric error (`fail_on_metric_error`). The raw output keeps each series over its own period.
+The `variables` table gets a `reference_timerange` column, but only if some
+variable sets the option, so existing outputs keep their columns.
+
+```yaml
+- name: toa_map
+  diagnostic: climateeval.diags.simple.Map
+  diagnostic_kwargs:
+    clip_reference_timerange: true       # CERES-EBAF starts in 2000-03
+  variables:
+    - id: rsut
+      var_name: rsut
+      frequency: mon
+      timerange: 19850101/20241231       # model window
+      reference_data: climateeval.data.CERESEBAF
+      reference_timerange: 20010101/20241231   # reference-only window
+```
+
+## Regridding grid
+
+Diagnostics that regrid do so to a regular grid, `2x2` by default (`1x1` for the
+sea-ice diagnostics). The `grid` diagnostic kwarg changes it; the value is any
+ESMValCore `target_grid` string such as `1x1` or `2.5x2.5`. It works for simple
+and complex diagnostics and is ignored by diagnostics that do not regrid, so it
+can be given to any of them:
+
+```yaml
+- name: map_fine
+  diagnostic: climateeval.diags.simple.Map
+  diagnostic_kwargs:            # complex diagnostics: additional_diagnostic_kwargs
+    grid: 1x1
+  variables: [...]
+```
+
+`Suite(..., diagnostic_kwargs={"grid": "1x1"})` sets it for every diagnostic of
+the suite, overriding entries (as for all diagnostic kwargs). The grid is not
+written to the output tables; for reproducibility keep it in the suite or the
+call that produced the output. Land diagnostics regrid conservatively to the
+same grid.
 
 ## Overriding at run time
 
@@ -124,6 +194,7 @@ order to diagnose a model from the basics upward:
 | `Tier2_ocean_acc` | ACC transport through Drake Passage. |
 | `Tier2_ocean_amoc` | AMOC time series and depth profile, Atlantic heat transport at the RAPID array (26.5N). |
 | `Tier2_sea_ice_monthly` | Sea-ice area: annual cycle, seasonal minimum (NH September / SH February), maps. |
+| `Tier2_land_monthly` | Land carbon fluxes (GPP) vs FLUXCOM + CMIP6: global land totals (annual cycle, time series) and maps. Needs `sftlf` and `areacella`, and a time range within 1980–2013 (the CLI default for this suite). |
 
 ### Tier 3 — variability, processes & feedbacks
 
@@ -137,10 +208,14 @@ order to diagnose a model from the basics upward:
 | `Tier3_transport` | Implied meridional heat transport partitioning (atmosphere vs ocean) from a piControl run. |
 | `Tier3_daily_dynamics` | Midlatitude geostrophic balance and the MJO eastward power ratio, from daily output. |
 | `Tier3_coupled_variability` | Bjerknes compensation of the atmospheric and oceanic heat transports and ENSO teleconnection patterns, from a piControl run. |
+| `Tier3_ocean_bgc_coupling` | Physical-biogeochemical coupling of surface chlorophyll: lag correlations with mixed-layer depth, SST and sea ice per basin and their seasonality, compared with ESA CCI OC, HadISST and ORAS5. |
 | `Tier3_itcz_efe` | Seasonal migration of the ITCZ with the cross-equatorial atmospheric energy transport, from a historical run. |
 | `Tier3_amip_erf` | Fixed-SST effective radiative forcing of quadrupled CO2, from amip-4xCO2 and amip. |
 | `Tier3_patch_feedback` | Dependence of the radiative feedback on where the ocean warms, from the GFMIP SST patch experiments. |
 | `Tier3_aerosol_erf` | Aerosol effective radiative forcing of the DAMIP aerosol-only historical run. |
+| `Tier3_precip_statistics` | Daily precipitation statistics per region and season, as annual series: wet-day fraction, SDII, wet-day percentiles, dry-day fraction and the peaks of the Pendergrass-Hartmann rain-amount and frequency distributions. |
+| `Tier3_tropical_profile` | MSU-equivalent tropical lower/mid-tropospheric temperature (TLT, TMT) and the lower-tropospheric stability and estimated inversion strength (LTS, EIS), from temperature profiles and surface fields. |
+| `Tier3_circulation` | Circulation indices as annual time series: Hadley-cell edge (500 hPa streamfunction zero), eddy-driven jet latitude (850 hPa wind maximum) and Walker-circulation strength (sea-level-pressure difference), identical on model and ERA5. |
 
 Open the corresponding file in
 [`src/climateeval/suites/`](../src/climateeval/suites/) to see the exact
@@ -153,14 +228,18 @@ Use these class paths in the `diagnostic:` field. **Simple** diagnostics
 `AnnualMeanTimeSeries`, `AnnualCycle`, `AnnualCycleSpatialDistribution`,
 `DiurnalCycle`, `Histogram`, `Hovmoller`, `QBO`, `Nino34`,
 `SeaIceAreaAnnualCycle`, `SeaIceAreaTimeSeries`, `SeaIceExtentAnnualCycle`,
-`SeaIceExtentTimeSeries`, `AMOCTimeSeries`,
-`OceanHeatContentTimeSeries`. **Complex** diagnostics
+`SeaIceExtentTimeSeries`, `LandTotalAnnualCycle`, `LandTotalTimeSeries`,
+`LandMap`, `LandAnnualCycleSpatialDistribution`, `AMOCTimeSeries`,
+`OceanHeatContentTimeSeries`, `HadleyCellEdge`, `EddyDrivenJetLatitude`,
+`WalkerCirculationStrength`, `PrecipitationStatistics` (options such as `hemisphere` and `aggregation` go
+in the variable's `diagnostic_kwargs`; see the header of
+`Tier3_circulation.yml`). **Complex** diagnostics
 (`climateeval.diags.complex.*`): `ECS`, `TEMDiagnostic`,
 `LandOceanWarmingRatio`, `ArcticAmplification`, `MeridionalHeatTransport`,
 `EnergyBalance`, `BudgetClosure`, `ClausiusClapeyronScaling`,
 `ClearSkyLongwaveFeedback`, `PrecipitationBuoyancy`, `GeostrophicBalance`,
-`MJOEastWestPowerRatio`, `ITCZEnergyFluxEquator`, `BjerknesCompensation`,
-`ENSOTeleconnectionPatterns`, `Amip4xCO2ERF`, `GFMIPPatchFeedback`,
+`MJOEastWestPowerRatio`, `MSUTemperature`, `InversionStrength`, `ITCZEnergyFluxEquator`, `BjerknesCompensation`,
+`ENSOTeleconnectionPatterns`, `ChlorophyllDriverCoupling`, `Amip4xCO2ERF`, `GFMIPPatchFeedback`,
 `AerosolERF`.
 
 How each renders in a report (and its coordinate columns) is summarised in
@@ -171,6 +250,19 @@ sea-ice concentration (the area actually covered by ice), the `SeaIceExtent*`
 ones sum the area of every cell whose concentration reaches 15 % — the NSIDC /
 OSI SAF **extent**, which is how most sea-ice observations are reported. Both
 take the same variables and render as the same figure types.
+
+Land fluxes such as `gpp` are given per unit land area, so the `Land*`
+diagnostics weight them by the land fraction `f` (`sftlf`) and the cell area
+`A` (`areacella`). The data to benchmark must provide both (they are not
+listed by `climateeval check`); reference and other data bring their own, and
+datasets without a land fraction are skipped with a warning.
+
+- `LandTotalAnnualCycle` and `LandTotalTimeSeries` integrate `sum(x * f * A)`
+  on each dataset's native grid, without regridding, in `Pg yr-1`.
+- `LandMap` and `LandAnnualCycleSpatialDistribution` regrid the climatology
+  conservatively as `R(x * f) / R(f)` (unstructured grids via an ESMF mesh),
+  which conserves the land total, and weight their metrics by the land area
+  `A * R(f)` on the cells where both datasets have data.
 
 ## Writing a custom suite
 

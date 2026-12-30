@@ -21,6 +21,7 @@ from iris.cube import CubeList
 from loguru import logger
 
 from climateeval._combine import concatenate_cubes
+from climateeval._provenance import record_inputs
 
 _VERSION_RE = re.compile(r"^(v\d+|latest)$")
 
@@ -90,6 +91,50 @@ def _select_drs_leaves(leaf_dirs: list[Path], preferred_grid: str) -> list[Path]
     return sorted(selected)
 
 
+def _find_cmor_groups(
+    path: Path | str,
+    timerange: str | None,
+    preferred_grid: str,
+) -> list[list[Path]]:
+    """Get the files to load, grouped by the directory they are combined in."""
+    path = Path(path)
+    years = _timerange_years(timerange)
+
+    groups: list[list[Path]]
+    if path.is_file():
+        groups = [[path]]
+    else:
+        flat = sorted(path.glob("*.nc"))
+        if flat:
+            groups = [flat]
+        else:
+            leaf_dirs = sorted({f.parent for f in path.rglob("*.nc")})
+            groups = [
+                sorted(leaf.glob("*.nc"))
+                for leaf in _select_drs_leaves(leaf_dirs, preferred_grid)
+            ]
+    relevant = [
+        [f for f in group if _overlaps_years(f.name, years)] for group in groups
+    ]
+    return [group for group in relevant if group]
+
+
+def find_cmor_files(
+    path: Path | str,
+    *,
+    timerange: str | None = None,
+    preferred_grid: str = "gn",
+) -> list[Path]:
+    """Get the files that :func:`load_cmor_dir` loads for the same arguments.
+
+    Pass them as ``input_files`` to
+    :meth:`climateeval.suites.Suite.get_database` to record the provenance of
+    the benchmarked data.
+    """
+    groups = _find_cmor_groups(path, timerange, preferred_grid)
+    return [file for group in groups for file in group]
+
+
 def load_cmor_dir(
     path: Path | str,
     *,
@@ -118,28 +163,8 @@ def load_cmor_dir(
         One cube per variable; time-split files are concatenated.
 
     """
-    path = Path(path)
-    years = _timerange_years(timerange)
-
-    groups: list[list[Path]]
-    if path.is_file():
-        groups = [[path]]
-    else:
-        flat = sorted(path.glob("*.nc"))
-        if flat:
-            groups = [flat]
-        else:
-            leaf_dirs = sorted({f.parent for f in path.rglob("*.nc")})
-            groups = [
-                sorted(leaf.glob("*.nc"))
-                for leaf in _select_drs_leaves(leaf_dirs, preferred_grid)
-            ]
-
     cubes: CubeList = CubeList([])
-    for group in groups:
-        relevant = [f for f in group if _overlaps_years(f.name, years)]
-        if not relevant:
-            continue
+    for relevant in _find_cmor_groups(path, timerange, preferred_grid):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             loaded = iris.load([str(f) for f in relevant])
@@ -148,6 +173,7 @@ def load_cmor_dir(
             # file; `concatenate_cubes` reconciles what it safely can and warns
             # about whatever is left (see climateeval._combine).
             loaded = concatenate_cubes(loaded, source=str(relevant[0].parent))
+        record_inputs(relevant)
         cubes.extend(loaded)
 
     logger.info(f"Loaded {len(cubes)} cube(s) from {path}")

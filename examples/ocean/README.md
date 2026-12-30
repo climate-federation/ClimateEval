@@ -72,6 +72,13 @@ export CLIMATEEVAL_RAPID_HFBASIN_FILE=/work/bd1083/b382555/OBS_RAPID_Omon_hfbasi
 > the standard CMORizer path. The built-in loader handles 2-D surface fields
 > (e.g. `mlotst`, `sos`, `zos`) and 3-D variables (e.g. `so`, `uo`).
 
+> **Note on ORAS5 salinity.** The 3-D salinity (`vosaline`) staged on Levante
+> covers 1979-1982 and 2000-2002 only. A reference that does not cover the
+> whole time range is left out with a warning, so the salinity depth profile of
+> the 1979-1989 run is only compared to WOA. Stage the missing years, or pass
+> the diagnostic keyword `clip_reference_timerange=True` to use the years that
+> are there.
+
 ## 3. Run the diagnostics
 
 Point the runner at your staged references and an output directory, then run it:

@@ -29,7 +29,6 @@ from climateeval.data import (
 )
 from climateeval.data._esmvaltool_intake import filter_intake_data_sources
 from climateeval.diags._base import DiagnosticOutput
-from climateeval.diags._utils import DEFAULT_GRID
 from climateeval.diags.complex._base import ComplexDiagnostic
 
 if TYPE_CHECKING:
@@ -145,7 +144,7 @@ class ECS(ComplexDiagnostic):
         return {
             self._ecs: Cube(-reg.intercept / 2.0 / reg.slope, var_name="ecs"),
             self._f2x: Cube(reg.intercept / 2.0, var_name="f2x"),
-            self._f4x: Cube(reg.intercept, var_name="f2x"),
+            self._f4x: Cube(reg.intercept, var_name="f4x"),
             self._lambda: Cube(reg.slope, var_name="lambda"),
             self._lambda_stderr: Cube(reg.stderr, var_name="lambda_stderr"),
             self._p_value: Cube(reg.pvalue, var_name="p_value"),
@@ -269,7 +268,7 @@ class ECS(ComplexDiagnostic):
         with setup_esmvaltool_config_and_logging():
             cube = regrid(
                 cube,
-                DEFAULT_GRID,
+                self._target_grid,
                 "linear",
                 cache_weights=True,
             )  # to ensure we are on a regular grid

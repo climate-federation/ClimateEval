@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import re
+from typing import TYPE_CHECKING, Any
 
 import ibis
+from loguru import logger
+
+from climateeval._provenance import PROVENANCE_SCHEMA
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from pathlib import Path
 
     import pandas as pd
@@ -15,7 +20,14 @@ if TYPE_CHECKING:
 # Database reading
 # ---------------------------------------------------------------------------
 
-_SKIP_DBS = {"main", "memory", "information_schema", "temp", "system"}
+_SKIP_DBS = {
+    "main",
+    "memory",
+    "information_schema",
+    "temp",
+    "system",
+    PROVENANCE_SCHEMA,
+}
 
 
 def read_database(db_path: Path) -> dict[str, dict[str, pd.DataFrame]]:
@@ -37,6 +49,59 @@ def read_database(db_path: Path) -> dict[str, dict[str, pd.DataFrame]]:
         if tables:
             result[db_name] = tables
     return result
+
+
+def _duration(seconds: float) -> str:
+    """Format a duration (e.g. ``1 h 5 min``)."""
+    if seconds < 60:  # noqa: PLR2004
+        return f"{seconds:.0f} s"
+    hours, minutes = divmod(round(seconds / 60), 60)
+    return f"{hours} h {minutes} min" if hours else f"{minutes} min"
+
+
+def read_run_summary(db_paths: Iterable[Path]) -> dict[str, str]:
+    """Return code version, commit and time of the recorded runs for the header.
+
+    Reports may be public: nothing that can contain a path is returned. Empty
+    for databases without provenance.
+    """
+    runs: list[dict[str, Any]] = []
+    for db_path in db_paths:
+        conn = ibis.duckdb.connect(db_path, read_only=True)
+        try:
+            if PROVENANCE_SCHEMA in conn.list_databases():
+                table = conn.table("runs", database=PROVENANCE_SCHEMA)
+                runs.extend(table.to_pyarrow().to_pylist())
+        except Exception as exc:  # noqa: BLE001 - the report works without
+            logger.warning(f"Failed to read provenance of {db_path}: {exc}")
+        finally:
+            conn.disconnect()
+    if not runs:
+        return {}
+
+    versions: set[str] = set()
+    for run in runs:
+        version = run["climateeval_version"] or "unknown version"
+        # The commit may come from an environment variable, so check it
+        commit = run["git_commit"] or ""
+        if re.fullmatch(r"[0-9a-fA-F]{7,64}", commit):
+            version += f" ({commit[:7]}{', modified' if run['git_dirty'] else ''})"
+        versions.add(version)
+
+    starts = sorted(run["start_time"] for run in runs)
+    time = f"{starts[0]:%Y-%m-%d %H:%M} UTC"
+    if len(runs) > 1:
+        time = f"{len(runs)} runs, first {time}, last {starts[-1]:%Y-%m-%d %H:%M} UTC"
+    seconds = sum(
+        (run["end_time"] - run["start_time"]).total_seconds()
+        for run in runs
+        if run["end_time"] is not None
+    )
+    time += f", took {_duration(seconds)}"
+    n_failed = sum(run["status"] != "completed" for run in runs)
+    if n_failed:
+        time += f", {n_failed} failed"
+    return {"ClimateEval": ", ".join(sorted(versions)), "Run": time}
 
 
 def get_var_cols(data_df: pd.DataFrame) -> list[str]:

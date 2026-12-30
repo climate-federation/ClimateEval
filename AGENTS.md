@@ -66,6 +66,7 @@ src/climateeval/              # the package
 examples/                     # curated, runnable examples (quickstart, legoesm, ocean)
 scripts/                      # experimental, machine-specific drivers (NOT linted; see scripts/README.md)
 docs/                         # user documentation (plain Markdown)
+Dockerfile, docker/           # container image (entry point, smoke test); see docs/installation.md
 tests/                        # unit/ + integration/ + sample_data/
 ```
 
@@ -74,27 +75,29 @@ tests/                        # unit/ + integration/ + sample_data/
 ### Core Modules (`src/climateeval/`)
 
 - `_variable.py` - `Variable`, `Coordinate`, `VerticalLevel`, `NO_LEVEL` dataclasses. Loads metadata from `variables.yml` and `coordinates.yml` (override paths with `CLIMATEEVAL_VARIABLES_FILE` / `CLIMATEEVAL_COORDINATES_FILE`). Frozen dataclasses with auto-filled fields (units, standard_name, coordinates, derived flag, etc.)
-- `_cli.py` - the `climateeval` console script (`benchmark` + `report` subcommands; also `python -m climateeval`); `_loader.py` - `load_cmor_dir()` loads model output from flat dirs, single files, or CMOR DRS trees (grid/version selection, year-split concatenation)
+- `_cli.py` - the `climateeval` console script (`benchmark`, `check`, `report`, `verify` and `suites` subcommands; also `python -m climateeval`); `_loader.py` - `load_cmor_dir()` loads model output from flat dirs, single files, or CMOR DRS trees (grid/version selection, year-split concatenation)
+- `_provenance.py` - provenance of suite runs: `RunRecorder` writes the `runs` and `inputs` tables of the `climateeval_provenance` schema, `verify_database()` compares the inputs with the files on disk. `load_cubes()` and `load_cmor_dir()` report the files they load via `record_inputs()`; **code that loads input files another way must call it, too**. Recording never raises.
 - `_config.py` - ESMValCore config setup (`load_from_dirs([])`), logging control, and the Iris cube combine policy
 - `_utils.py` - `get_prepared_cube()` performs preprocessing (unit conversion, longitude normalization, time range extraction, level extraction, spatial masking via landsea/AR6 region masks). Also provides `str_to_class()` for dynamic class loading and `check_coordinates()` to validate cube dimensions
 
 ### Diagnostics (`src/climateeval/diags/`)
 
 - `_base.py` - Abstract `Diagnostic` class with the `DiagnosticOutput` dataclass (fields `raw_output`, `metrics`, `variables`, `data_sources` as Ibis tables; `union()` merges outputs). `get_output(data, data_information)` is the entry point.
-- `simple/` - `SimpleDiagnostic` base + the simple diagnostics: `Map`, `ZonalLine`, `ZonalProfileAirPressure`, `AnnualMeanTimeSeries`, `MeanTimeSeries`, `TimeSeriesNoPreprocessing`, `AnnualCycle`, `AnnualCycleSpatialDistribution`, `DiurnalCycle`, `Histogram`, `Hovmoller`, `QBO`, `Nino34`, `SeaIceAreaAnnualCycle`, `SeaIceAreaTimeSeries`, `SeaIceExtentAnnualCycle`, `SeaIceExtentTimeSeries`, `AMOCTimeSeries`, `AMOCDepthProfile`, `OceanHeatContentTimeSeries`, `DepthProfile`, `TrendMap`, `ACCTransportZonalTransect`, `SshGradient`, `OceanHeatTransportZonal`, `AtlanticHeatTransportTimeseries`.
-- `complex/` - `ComplexDiagnostic` base + `ECS`, `TEMDiagnostic`, `LandOceanWarmingRatio`, `ArcticAmplification`, `MeridionalHeatTransport`, `EnergyBalance`, `BudgetClosure`, `ClausiusClapeyronScaling`, `ClearSkyLongwaveFeedback`, `PrecipitationBuoyancy`, `GeostrophicBalance`, `MJOEastWestPowerRatio`, `ITCZEnergyFluxEquator`, `BjerknesCompensation`, `ENSOTeleconnectionPatterns`, `Amip4xCO2ERF`, `GFMIPPatchFeedback`, `AerosolERF`.
+- `simple/` - `SimpleDiagnostic` base + the simple diagnostics: `Map`, `ZonalLine`, `ZonalProfileAirPressure`, `AnnualMeanTimeSeries`, `MeanTimeSeries`, `TimeSeriesNoPreprocessing`, `AnnualCycle`, `AnnualCycleSpatialDistribution`, `DiurnalCycle`, `Histogram`, `Hovmoller`, `QBO`, `Nino34`, `SeaIceAreaAnnualCycle`, `SeaIceAreaTimeSeries`, `SeaIceExtentAnnualCycle`, `SeaIceExtentTimeSeries`, `AMOCTimeSeries`, `AMOCDepthProfile`, `OceanHeatContentTimeSeries`, `DepthProfile`, `TrendMap`, `ACCTransportZonalTransect`, `SshGradient`, `OceanHeatTransportZonal`, `AtlanticHeatTransportTimeseries`, the circulation indices `HadleyCellEdge`, `EddyDrivenJetLatitude` and `WalkerCirculationStrength`, `PrecipitationStatistics` (daily rain), and the land diagnostics in `_land.py` (`LandTotalAnnualCycle`, `LandTotalTimeSeries`, `LandMap`, `LandAnnualCycleSpatialDistribution`; base `LandDiagnostic` plus the land-fraction weighting helpers `land_total` / `land_regrid`).
+- `complex/` - `ComplexDiagnostic` base + `ECS`, `TEMDiagnostic`, `LandOceanWarmingRatio`, `ArcticAmplification`, `MeridionalHeatTransport`, `EnergyBalance`, `BudgetClosure`, `ClausiusClapeyronScaling`, `ClearSkyLongwaveFeedback`, `PrecipitationBuoyancy`, `GeostrophicBalance`, `MJOEastWestPowerRatio`, `ITCZEnergyFluxEquator`, `BjerknesCompensation`, `ENSOTeleconnectionPatterns`, `ChlorophyllDriverCoupling`, `Amip4xCO2ERF`, `GFMIPPatchFeedback`, `AerosolERF`, `MSUTemperature`, `InversionStrength`.
 - `complex/_scalar.py` - `ScalarExperimentDiagnostic`, the base of the complex diagnostics that reduce an experiment to scalars (regridding, global means, scalar output tables, CMIP6 comparison ensemble); `complex/_branch_time.py` decodes the CMIP6 branch-time attributes so a child run can be compared with the parallel segment of its control
 - `_physics.py` - pure array formulae shared by the diagnostics (budget residuals, running-mean drift, gridpoint/pooled regressions, column integrals); no Iris or ESMValCore, unit-tested on their own.
 
 ### Suites (`src/climateeval/suites/`)
 
 - `_base.py` - `Suite` class: reads a YAML suite definition, builds diagnostics, orchestrates execution, and writes results to an Ibis/DuckDB backend. Each diagnostic becomes an **attached database named after its `name:` field** in the YAML.
-- `*.yml` - the shipped suites, organised into tiers of increasing complexity: **Tier 1** sanity/consistency (`Tier1_sanity_checks`, `Tier1_consistency_checks`, `Tier1_control_consistency`), **Tier 2** mean state vs observations (`Tier2_atmosphere_monthly`, `Tier2_ocean_monthly` and its parts `Tier2_ocean_2d`/`Tier2_ocean_3d`/`Tier2_ocean_acc`/`Tier2_ocean_amoc`, `Tier2_sea_ice_monthly`), **Tier 3** variability/processes/feedbacks (`Tier3_dynamics`, `Tier3_atmosphere_subdaily`, `Tier3_ecs`, `Tier3_covariances`, `Tier3_daily_dynamics`, `Tier3_coupled_variability`, `Tier3_itcz_efe`, `Tier3_amip_erf`, `Tier3_patch_feedback`, `Tier3_aerosol_erf`). Format: [docs/suites.md](docs/suites.md).
+- `*.yml` - the shipped suites, organised into tiers of increasing complexity: **Tier 1** sanity/consistency (`Tier1_sanity_checks`, `Tier1_consistency_checks`, `Tier1_control_consistency`), **Tier 2** mean state vs observations (`Tier2_atmosphere_monthly`, `Tier2_ocean_monthly` (and its parts `Tier2_ocean_2d`, `Tier2_ocean_3d`, `Tier2_ocean_acc`, `Tier2_ocean_amoc`), `Tier2_sea_ice_monthly`, `Tier2_land_monthly`), **Tier 3** variability/processes/feedbacks (`Tier3_dynamics`, `Tier3_atmosphere_subdaily`, `Tier3_ecs`, `Tier3_covariances`, `Tier3_daily_dynamics`, `Tier3_coupled_variability`, `Tier3_ocean_bgc_coupling`, `Tier3_itcz_efe`, `Tier3_amip_erf`, `Tier3_patch_feedback`, `Tier3_aerosol_erf`, `Tier3_circulation`, `Tier3_precip_statistics`, `Tier3_tropical_profile`). Format: [docs/suites.md](docs/suites.md).
 
 ### Data Sources (`src/climateeval/data/`)
 
 - `_base.py` - `DataSource` / `ComplexDataSource` abstract classes and `DataSourceGenerator`; `_utils.py` holds `DataSourceInformation` (provenance: name, category, institute, exp, variant, references, auto-generated `id`).
-- Concrete implementations: `ERA5Monthly`/`ERA5Daily`/`ERA5Hourly`, `MERRA2`, `CERESEBAF`, `ESACCICloud`, `GPCP`, `HadCRUT5`, `HadISST`, `ESACCISST`, `NOAAERSSTv5`, `GISTEMP`, `BerkeleyEarth`, `NOAAGlobalTemp`, `CRU`, `ORAS5`, `EN4`, `WOA`, `IAP`, `ESACCIOC`, `RAPID`, `HadEX3`, `OSI450NH`/`OSI450SH`, `NSIDCG02202SH`, `ESACCISeaIceNH`/`ESACCISeaIceSH`, `CMIP6HistoricalR1I1P1F1`/`CMIP6Abrupt4xCO2R1I1P1F1`/`CMIP6PiControlR1I1P1F1`, and the generic `ESMValToolIntakeDataSource` / `ESMValToolCMORizerDataSource` / `LocalCMORDataSource` (a user-supplied local CMOR directory, loaded via `load_cmor_dir`; e.g. a held-out model as the reference of a suite). See [docs/data-sources.md](docs/data-sources.md).
+- `DataSource.__init_subclass__` wraps `get_cube()` and `download()` of every subclass to attribute the loaded files to the data source and to ignore temporary download files (see `_provenance.py`).
+- Concrete implementations: `ERA5Monthly`/`ERA5Daily`/`ERA5Hourly`, `MERRA2`, `CERESEBAF`, `ESACCICloud`, `GPCP`, `HadCRUT5`, `HadISST`, `ESACCISST`, `NOAAERSSTv5`, `GISTEMP`, `BerkeleyEarth`, `NOAAGlobalTemp`, `CRU`, `FLUXCOM`, `ORAS5`, `EN4`, `WOA`, `IAP`, `ESACCIOC`, `RAPID`, `HadEX3`, `OSI450NH`/`OSI450SH`, `NSIDCG02202SH`, `ESACCISeaIceNH`/`ESACCISeaIceSH`, `CMIP6HistoricalR1I1P1F1`/`CMIP6Abrupt4xCO2R1I1P1F1`/`CMIP6PiControlR1I1P1F1`, the locally staged observations of `_amip_obs.py` (`LocalObservationDataSource`), and the generic `ESMValToolIntakeDataSource` / `ESMValToolCMORizerDataSource` / `LocalCMORDataSource` (a user-supplied local CMOR directory, loaded via `load_cmor_dir`; e.g. a held-out model as the reference of a suite). See [docs/data-sources.md](docs/data-sources.md).
 
 ### Report (`src/climateeval/report/`)
 
@@ -117,7 +120,7 @@ Details: [docs/reporting.md](docs/reporting.md).
 
 1. Create a `Suite` with a YAML config, e.g. `Suite("Tier2_atmosphere_monthly", diagnostic_kwargs=..., variable_kwargs=...)`
 2. Call `suite.get_database(cubes, data_information, database_resource="duckdb://output.ddb")`
-3. Output: an Ibis connection with one attached database per diagnostic, each containing `raw_output`, `metrics`, `variables`, and `data_sources` tables (empty tables are omitted).
+3. Output: an Ibis connection with one attached database per diagnostic, each containing `raw_output`, `metrics`, `variables`, and `data_sources` tables (empty tables are omitted), plus `climateeval_provenance` with the provenance of all runs.
 
 ### Option 2: Direct Diagnostic usage (advanced)
 
@@ -145,7 +148,8 @@ for inspecting the output, and [docs/usage.md](docs/usage.md) for the walkthroug
 
 ## DuckDB Output Schema
 
-Suites output to DuckDB using **attached databases** (one per diagnostic). The
+Suites output to DuckDB using **attached databases** (one per diagnostic, plus
+`climateeval_provenance`, which is not a diagnostic). The
 full table/column reference has moved to
 **[docs/output-schema.md](docs/output-schema.md)**.
 

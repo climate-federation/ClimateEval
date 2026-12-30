@@ -272,3 +272,63 @@ def test_requirements_dedupe_levels(tmp_path: Path) -> None:
 def test_requirements_skip_non_input_variables(tmp_path: Path) -> None:
     requirements = suite_variable_requirements(["Tier3_ecs"])
     assert requirements == {}
+
+
+def test_requirements_skip_computed_and_unknown_variables(tmp_path: Path) -> None:
+    suite = _suite(
+        tmp_path,
+        [
+            _TAS,
+            # A diagnostic output (no coordinates in variables.yml), a name
+            # variables.yml does not know, and an entry without var_name
+            {"id": "ecs", "var_name": "ecs", "frequency": "fx"},
+            {"id": "nope", "var_name": "not_a_variable", "frequency": "mon"},
+            {"id": "anonymous"},
+        ],
+    )
+    requirements = suite_variable_requirements([suite])
+    assert sorted(requirements) == ["tas"]
+    assert requirements["tas"].units_targets == ("K",)
+    assert requirements["tas"].frequency == "mon"
+    assert requirements["tas"].levels == ()
+
+
+def test_requirements_units_override(tmp_path: Path) -> None:
+    suite = _suite(tmp_path, [{**_TAS, "units": "degC"}, _TAS])
+    requirements = suite_variable_requirements([suite])
+    # Both the override and the default must be reachable from the input units
+    assert requirements["tas"].units_targets == ("degC", "K")
+
+
+def test_requirements_ignore_units_after_additional_preprocessors(
+    tmp_path: Path,
+) -> None:
+    """A units override applies to the preprocessor output, not to the input."""
+    entry = {
+        **_TAS,
+        "units": "%",
+        "additional_preprocessors": {"anomalies": {"period": "full"}},
+    }
+    suite = _suite(tmp_path, [entry])
+    requirements = suite_variable_requirements([suite])
+    assert requirements["tas"].units_targets == ("K",)
+
+    # ... so input in K passes although K is not convertible to %
+    data = tmp_path / "data"
+    _save(_make_cube("tas"), data)
+    report = check_model_data(data, suites=[suite], timerange=TIMERANGE)
+    assert _checks_by_name(report, "tas")["units"].status == "pass"
+    assert report.passed
+
+
+def test_no_timerange_check_without_timerange(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    _save(_make_cube("tas"), data)
+    suite = _suite(tmp_path, [_TAS])
+    report = check_model_data(data, suites=[suite])
+    assert report.timerange is None
+    assert report.passed
+    assert sorted(_checks_by_name(report, "tas")) == ["coordinates", "found", "units"]
+    # With a timerange the same data gets the additional check
+    with_timerange = check_model_data(data, suites=[suite], timerange=TIMERANGE)
+    assert _checks_by_name(with_timerange, "tas")["timerange"].status == "pass"

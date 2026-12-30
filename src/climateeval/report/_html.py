@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 from plotly.colors import sample_colorscale
 
-from climateeval.report._db import detect_diag_type, read_database
+from climateeval.report._db import detect_diag_type, read_database, read_run_summary
 from climateeval.report._figures import (
     _CATEGORY_ORDER,
     _DIAG_LABELS,
@@ -20,7 +20,7 @@ from climateeval.report._figures import (
     _diag_category,
     _diag_display_label,
 )
-from climateeval.report._common import _var_label
+from climateeval.report._common import _var_label, _variable_row
 from climateeval.report._leaderboard import (
     UNRANKED_NOTE,
     METRIC_INFO,
@@ -252,7 +252,7 @@ def _render_toolbar(
         f"<input class='search-input' type='search' placeholder='Search variables' "
         f"aria-label='Search variables' oninput='searchPlots(this.value)'></div>"
         f"<div class='toolbar-sep'></div>"
-        f"<span class='toolbar-db' title='{html_module.escape(str(db_path))}'>"
+        f"<span class='toolbar-db' title='{html_module.escape(db_path.name)}'>"
         f"{html_module.escape(db_path.name)}</span>"
         f"</div>"
     )
@@ -340,7 +340,7 @@ def _plotly_js_tag(offline: bool) -> str:
 
 def _build_detail_html(
     var_id: str,
-    variables_df: pd.DataFrame,
+    variables_df: pd.DataFrame | None,
     data_df: pd.DataFrame,
     data_sources_df: pd.DataFrame | None = None,
 ) -> str:
@@ -348,11 +348,7 @@ def _build_detail_html(
     rows: list[str] = []
 
     # Variable metadata
-    var_row = (
-        variables_df[variables_df["id"] == var_id]
-        if variables_df is not None
-        else pd.DataFrame()
-    )
+    var_row = _variable_row(var_id, variables_df)
     if not var_row.empty:
         r = var_row.iloc[0]
         meta_items = []
@@ -484,19 +480,14 @@ def render_diagnostic_section(
 
     def _search_terms(v: str) -> str:
         terms = [v]
-        if variables_df is not None and not variables_df.empty:
-            row = variables_df[variables_df["id"] == v]
-            if not row.empty:
-                terms.append(str(row["long_name"].values[0]))
-                terms.append(str(row.get("standard_name", pd.Series([""])).values[0]))
+        row = _variable_row(v, variables_df)
+        if not row.empty:
+            terms.append(str(row["long_name"].values[0]))
+            terms.append(str(row.get("standard_name", pd.Series([""])).values[0]))
         return " ".join(terms).lower()
 
     def _title_parts(v: str) -> tuple[str, str]:
-        long_name, units = (
-            _var_label(v, variables_df)
-            if variables_df is not None and not variables_df.empty
-            else (v, "")
-        )
+        long_name, units = _var_label(v, variables_df)
         return _var_title(v, long_name, units)
 
     title_parts = {v: _title_parts(v) for v in var_cols}
@@ -578,7 +569,7 @@ def render_diagnostic_section(
 
         detail_html = _build_detail_html(
             var_id,
-            variables_df if variables_df is not None else pd.DataFrame(),
+            variables_df,
             data_df if data_df is not None else pd.DataFrame(),
             data_sources_df if data_sources_df is not None else None,
         )
@@ -817,8 +808,8 @@ def generate_portable_html(
 ) -> str:
     """Read one or more databases and produce a self-contained HTML string.
 
-    ``run_info`` is extra run metadata (e.g. model data path, time range)
-    rendered as chips in the page header.
+    ``run_info`` is extra run metadata (e.g. model data, time range) rendered
+    as chips in the page header, after version and time of the recorded runs.
     """
     from climateeval.report._figures import _coastlines
 
@@ -857,6 +848,7 @@ def generate_portable_html(
         raise ValueError(msg)
 
     now = datetime.now(tz=UTC).strftime("%Y-%m-%d %H:%M UTC")
+    run_info = {**read_run_summary(db_paths), **(run_info or {})}
 
     # ── Sidebar ──
     sidebar_items = _render_sidebar([(tier_id, label) for tier_id, label, *_ in tiers])
@@ -975,18 +967,25 @@ def build_html_shell(
         )
         + "</div>"
     )
-    # The JS table renderers need the roles, header labels and badges.
-    lb_meta_json = json.dumps(
-        {
-            "roles": roles,
-            "badges": {did: role_badge(did, roles) for did in roles},
-            "headers": {
-                col: detail_header(col)
-                for col in ("data_id", "tier", "diagnostic", "var_id", *METRIC_INFO)
-            },
-            "overallHeader": detail_header("overall"),
-            "unrankedNote": UNRANKED_NOTE,
-        }
+    # The JS table renderers need the roles, header labels and badges. The
+    # JSON lands inside <script>, so a dataset name must not be able to close
+    # the tag: escape the HTML-significant characters (valid JSON either way).
+    lb_meta_json = (
+        json.dumps(
+            {
+                "roles": roles,
+                "badges": {did: role_badge(did, roles) for did in roles},
+                "headers": {
+                    col: detail_header(col)
+                    for col in ("data_id", "tier", "diagnostic", "var_id", *METRIC_INFO)
+                },
+                "overallHeader": detail_header("overall"),
+                "unrankedNote": UNRANKED_NOTE,
+            }
+        )
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
     )
 
     # ── Tier panels ──

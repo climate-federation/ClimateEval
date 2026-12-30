@@ -1,0 +1,11 @@
+# Only what the image needs: no data, credentials or git history
+*
+!docker/entrypoint.sh
+!LICENSE
+!README.md
+!pixi.lock
+!pyproject.toml
+!src
+**/__pycache__
+**/*.py[cod]
+**/*.egg-info

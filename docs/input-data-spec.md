@@ -55,6 +55,11 @@ Depends on the suite(s) you run:
 - `climateeval check --suite NAME` on your data directory lists every
   required variable and what is missing.
 
+The land suite (`Tier2_land_monthly`) additionally needs the fixed fields
+`sftlf` (land fraction, %) and `areacella` (cell area, m2) on the grid of the
+land variables; `climateeval check` does not list them. Without them, the land
+variables are skipped.
+
 Variables you don't provide are skipped with a warning by default
 (`climateeval benchmark` runs with `fail_on_missing_data=False`) — a partial
 conversion still produces a report for the variables present.
@@ -103,7 +108,7 @@ and makes the conversion unambiguous.
 - Monthly means for the `*_monthly` suites (`Tier3_atmosphere_subdaily` needs
   sub-daily data).
 - The data must **fully cover** the requested `--timerange` (default
-  `19790101/20141231`). Do not pad the data — pass a `--timerange` matching
+  `19790101/20141231`; `19800101/20131231` for `Tier2_land_monthly`). Do not pad the data — pass a `--timerange` matching
   your run instead, e.g. `--timerange 19900101/20091231` for a 1990–2009 run.
   The same range is applied to the references, so pick one they cover too.
 

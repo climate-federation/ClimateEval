@@ -11,11 +11,14 @@ from __future__ import annotations
 
 import numpy as np
 from cf_units import Unit
-from iris.coords import DimCoord
+from iris.coords import AuxCoord, DimCoord
 from iris.cube import Cube, CubeList
 from loguru import logger
 
 from climateeval._combine import (
+    _describe_split,
+    _equal,
+    _unify_calendars,
     concatenate_cubes,
     normalise_coordinates,
     warn_on_split_variables,
@@ -291,3 +294,143 @@ def test_warn_on_split_variables_is_quiet_when_nothing_is_split() -> None:
 def test_normalise_coordinates_returns_the_same_list() -> None:
     cubes = CubeList([_cube(2000)])
     assert normalise_coordinates(cubes) is cubes
+
+
+# ---------------------------------------------------------------------------
+# Corner cases of the individual steps
+# ---------------------------------------------------------------------------
+
+
+def _warnings_of(cubes: CubeList, source: str = "") -> list[str]:
+    messages: list[str] = []
+    handle = logger.add(lambda message: messages.append(str(message)), level="WARNING")
+    try:
+        warn_on_split_variables(cubes, source)
+    finally:
+        logger.remove(handle)
+    return messages
+
+
+def test_float32_points_and_bounds_are_upcast_and_snapped() -> None:
+    """The same grid written entirely in float32 in one file of the record."""
+    points = np.array([-45.1, 45.1])
+    bounds = np.array([[-90.0, 0.1], [0.1, 90.0]])
+    cubes = [_cube(2000), _cube(2001)]
+    single = cubes[0].coord("latitude")
+    single.points = points.astype(np.float32)
+    single.bounds = bounds.astype(np.float32)
+    double = cubes[1].coord("latitude")
+    double.points = points
+    double.bounds = bounds
+    assert single.points.dtype == np.float32
+    assert not np.array_equal(single.points.astype(np.float64), points)
+    assert _n_concatenated([c.copy() for c in cubes]) == 2
+
+    result = concatenate_cubes(CubeList(cubes))
+
+    assert len(result) == 1
+    latitude = result[0].coord("latitude")
+    assert latitude.points.dtype == np.float64
+    assert latitude.bounds.dtype == np.float64
+    # The float64 file is the reference: its exact values survive
+    np.testing.assert_array_equal(latitude.points, points)
+    np.testing.assert_array_equal(latitude.bounds, bounds)
+
+
+def test_array_attributes_of_different_shape_are_dropped() -> None:
+    """Comparing them raises inside numpy; that counts as 'not identical'."""
+    cubes = CubeList(
+        [
+            _cube(2000, time_attributes={"stamp": np.array([1, 2]), "kept": "x"}),
+            _cube(2001, time_attributes={"stamp": np.array([1, 2, 3]), "kept": "x"}),
+        ],
+    )
+    assert not _equal(np.array([1, 2]), np.array([1, 2, 3]))
+    assert _equal(np.array([1, 2]), np.array([1, 2]))
+    assert not _equal(np.array([1, 2]), np.array([1, 3]))
+
+    result = concatenate_cubes(cubes)
+
+    assert len(result) == 1
+    assert dict(result[0].coord("time").attributes) == {"kept": "x"}
+
+
+def test_an_empty_time_coordinate_does_not_block_calendar_unification() -> None:
+    empty = AuxCoord(
+        np.array([], dtype=np.float64),
+        standard_name="time",
+        units=Unit("days since 2000-01-01", calendar="proleptic_gregorian"),
+    )
+    filled = AuxCoord(
+        np.array([15.0, 45.0]),
+        standard_name="time",
+        units=Unit("days since 2000-01-01", calendar="standard"),
+    )
+
+    _unify_calendars([empty, filled])
+
+    assert empty.units.calendar == "standard"
+    assert filled.units.calendar == "standard"
+    assert empty.units.origin == "days since 2000-01-01"
+    np.testing.assert_array_equal(filled.points, [15.0, 45.0])
+
+
+def test_calendars_of_non_time_coordinates_are_left_alone() -> None:
+    latitude = AuxCoord([0.0], standard_name="latitude", units="degrees")
+    time = AuxCoord(
+        [15.0],
+        standard_name="time",
+        units=Unit("days since 2000-01-01", calendar="proleptic_gregorian"),
+    )
+    _unify_calendars([latitude, time])
+    assert latitude.units == "degrees"
+    assert time.units.calendar == "proleptic_gregorian"
+
+
+def test_cubes_without_var_name_are_not_unified() -> None:
+    """Sharing a standard_name does not make two cubes the same variable."""
+    first = _cube(2000)
+    second = _cube(2001)
+    for cube in (first, second):
+        cube.var_name = None
+    second.units = "degC"
+    second.long_name = "Something Else"
+
+    normalise_coordinates(CubeList([first, second]))
+
+    assert first.units == "K"
+    assert second.units == "degC"
+    assert first.long_name is None
+    assert second.long_name == "Something Else"
+
+
+def test_split_report_names_a_segment_without_time_axis() -> None:
+    timeless = _cube(2001)[0]
+    timeless.remove_coord("time")
+
+    messages = _warnings_of(CubeList([_cube(2000), timeless]), source="a/leaf")
+
+    (message,) = messages
+    assert "Variable 'tas' in a/leaf did not concatenate" in message
+    assert "2 segments (2000-01..2000-12, no time axis)" in message
+
+
+def test_split_report_of_segments_that_would_concatenate() -> None:
+    """Nothing is wrong with the cubes themselves: say so instead of guessing."""
+    messages = _warnings_of(CubeList([_cube(2000), _cube(2001)]))
+
+    (message,) = messages
+    assert "Variable 'tas' did not concatenate" in message
+    assert "(2000-01..2000-12, 2001-01..2001-12)" in message
+    assert "Reason: unknown (they concatenate in isolation)" in message
+
+
+def test_describe_split_reports_iris_reason() -> None:
+    reason = _describe_split([_cube(2000), _cube(2001, calendar="noleap")])
+    assert "failed to concatenate into a single cube" in reason
+    assert "\n" not in reason
+
+
+def test_describe_split_reports_unexpected_errors() -> None:
+    # Not a ConcatenateError: iris refuses an empty list with a ValueError
+    assert _describe_split([]) == "can't concatenate an empty CubeList"

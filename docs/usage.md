@@ -34,10 +34,11 @@ compares against ERA5/GPCP/CERES-EBAF references and CMIP6 historical models.
 |---|---|
 | `--name NAME` | Model name shown in the report (default: derived from the CMOR file names). |
 | `--suite NAME` | Suite name or YAML path; repeat for several suites. |
-| `--timerange A/B` | ISO time range applied to every dataset. |
+| `--timerange A/B` | ISO time range applied to every dataset. Default `19790101/20141231`, except `19800101/20131231` for `Tier2_land_monthly` (the period FLUXCOM covers). |
 | `--data-root DIR` | Directory with staged reference datasets. |
 | `--download` | Download missing references (ERA5 needs `~/.cdsapirc`). |
 | `-o, --out DIR` | Output directory (default `<name>_benchmark/`). |
+| `--fingerprint METHOD` | How to fingerprint the input files: `size-mtime` (default) or `sha256` (reads every file completely). |
 | `--static` | Also render static PNG figures into `<out>/static_figures/`. |
 | `--serve [--port N]` | Open an interactive server instead of writing files. |
 
@@ -65,6 +66,26 @@ Reports for existing databases can be served or exported with
 (see [reporting](reporting.md)). The root-level
 [`benchmark.py`](../benchmark.py) and [`report.py`](../report.py) scripts
 remain as thin equivalents for running from a repository checkout.
+
+**Check the inputs of old results.** Every database records the code version,
+the configuration and the input files of its runs (see
+[Output schema](output-schema.md#climateeval_provenance)). `climateeval verify`
+compares these files with the ones on disk:
+
+```bash
+climateeval verify MyModel_benchmark/Tier2_atmosphere_monthly.ddb   # --json for scripts
+```
+
+| Status | Meaning |
+|---|---|
+| `unchanged` | The fingerprint is the same as during the run. |
+| `changed` | The fingerprint differs. With the default `size-mtime`, this includes files that were only copied or touched; use `--fingerprint sha256` in `benchmark` to compare the content. |
+| `missing` | The file does not exist (any more). |
+| `unknown` | The file was not recorded, or it cannot be checked. |
+
+The exit code is 0 if no input is changed or missing, 1 if any is, and 2 if the
+database cannot be read. Databases without provenance give a warning and exit
+code 0.
 
 The rest of this page shows the underlying Python API that the CLI uses.
 
@@ -136,11 +157,26 @@ See [Suites](suites.md) for the full set of keys and how a suite is defined.
 | `data_information` | The `DataSourceInformation` for the data being benchmarked. |
 | `database_resource` | Ibis/DuckDB resource string. `"duckdb://out.ddb"` writes to a file; the default `"duckdb://"` is **in-memory**. |
 | `append` | If `True`, append to an existing database instead of replacing it. |
+| `input_files` | Files `data` was loaded from (a list, or a dict of lists), recorded as provenance. Without it, the origin of `data` is recorded as unknown. |
+| `fingerprint` | `"size-mtime"` (default) or `"sha256"`, see `climateeval verify` above. |
+
+For CMOR output, `find_cmor_files` returns the files that `load_cmor_dir` reads:
+
+```python
+from climateeval._loader import find_cmor_files, load_cmor_dir
+
+path = "/path/to/model/cmor/Amon"
+cubes = load_cmor_dir(path, timerange="20000101/20011231")
+input_files = find_cmor_files(path, timerange="20000101/20011231")
+con = suite.get_database(cubes, data_info, input_files=input_files)
+```
 
 > **Time ranges.** One `timerange` is applied to *every* dataset, model and
 > reference alike. Each reference covers a different period, so pick a window
 > they all overlap — a reference that doesn't cover the requested start year is
-> dropped.
+> dropped. `climateeval benchmark` therefore runs `Tier2_land_monthly` over
+> 1980–2013 (FLUXCOM's coverage) unless `--timerange` is given; an explicit
+> `--timerange` applies to every selected suite.
 
 ## Inspect the results
 
@@ -153,7 +189,7 @@ import ibis
 
 con = ibis.duckdb.connect("Tier2_atmosphere_monthly.ddb")
 
-con.list_databases()                                  # the diagnostics present
+con.list_databases()                                  # the diagnostics present, plus provenance
 metrics = con.table("metrics", database="map")        # a diagnostic's metrics
 print(metrics.to_pandas())
 ```

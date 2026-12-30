@@ -15,9 +15,20 @@ def _vrange(series: pd.Series) -> tuple[float, float]:
     return float(s.quantile(0.02)), float(s.quantile(0.98))
 
 
-def _var_label(var_id: str, variables_df: pd.DataFrame) -> tuple[str, str]:
-    """Return (long_name, units) for var_id."""
-    row = variables_df[variables_df["id"] == var_id]
+def _variable_row(var_id: str, variables_df: pd.DataFrame | None) -> pd.DataFrame:
+    """Return the row of ``var_id`` in the variables table.
+
+    Empty when the variable is unknown or when the diagnostic has no
+    ``variables`` table (the callers then pass ``None`` or a column-less frame).
+    """
+    if variables_df is None or "id" not in variables_df.columns:
+        return pd.DataFrame()
+    return variables_df[variables_df["id"] == var_id]
+
+
+def _var_label(var_id: str, variables_df: pd.DataFrame | None) -> tuple[str, str]:
+    """Return (long_name, units) for var_id; (var_id, "") without metadata."""
+    row = _variable_row(var_id, variables_df)
     long_name = row["long_name"].values[0] if not row.empty else var_id
     units = row["units"].values[0] if not row.empty else ""
     return str(long_name), str(units)

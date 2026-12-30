@@ -185,9 +185,9 @@ ICONEval workflow):
 
 The container's read ACL is set to `.r:*`, so the returned URL is
 world-readable — treat the link as public; Swift keeps no backup. Note that a
-benchmark report embeds run metadata in its header, including the **absolute
-model path** and the **hostname** it ran on, which become public along with the
-figures. The uploader is a thin wrapper over Swift's RESTful API in
+benchmark report embeds run metadata in its header (your name, the name of the
+model directory, the ClimateEval version and commit, and the run time), which
+becomes public along with the figures. Paths and host names are not included. The uploader is a thin wrapper over Swift's RESTful API in
 [`src/climateeval/_share.py`](../src/climateeval/_share.py) (`share_file()`),
 usable directly from Python too.
 

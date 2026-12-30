@@ -20,6 +20,7 @@ from climateeval.report._common import (
     _get_ref_datasets,
     _sort_datasets,
     _var_label,
+    _variable_row,
     _weighted_mean,
 )
 from climateeval.report._db import get_density_cols, get_var_cols
@@ -354,10 +355,15 @@ def _base_layout(**kwargs: Any) -> dict:
 
 
 def _plot_hlines(figure: go.Figure, variables_df: pd.DataFrame, var_id: str) -> None:
-    """Plot horizontal lines."""
-    variables_row = variables_df[variables_df["id"] == var_id]
+    """Plot horizontal lines.
+
+    Call it after the traces are added: Plotly's ``add_hline`` skips a
+    subplot that has no trace yet, so on a figure with a bias panel the
+    guides would otherwise be dropped silently.
+    """
+    variables_row = _variable_row(var_id, variables_df)
     for col in ("reasonable_min", "reasonable_max"):
-        if col not in variables_row:
+        if variables_row.empty or col not in variables_row:
             continue
         val = variables_row[col].array[0]
         if np.isnan(val):
@@ -863,8 +869,6 @@ def build_timeseries_figures(
         else:
             fig = go.Figure()
 
-        _plot_hlines(fig, variables_df, var_id)
-
         # Use markers when there are too few points for a visible line.
         n_times = data_df["time"].nunique()
         ts_mode = "lines+markers" if n_times < 3 else "lines"
@@ -930,6 +934,7 @@ def build_timeseries_figures(
                 row=2,
                 col=1,
             )
+        _plot_hlines(fig, variables_df, var_id)
 
         title_str = f"<b>{long_name}</b>" + (f"  [{units}]" if units else "")
         layout_kwargs = {
@@ -1017,8 +1022,6 @@ def build_annual_cycle_figures(
         else:
             fig = go.Figure()
 
-        _plot_hlines(fig, variables_df, var_id)
-
         styles = _line_styles(data_df, all_datasets)
         for dataset in all_datasets:
             series = _series_for(dataset, var_id)
@@ -1086,6 +1089,7 @@ def build_annual_cycle_figures(
                 row=2,
                 col=1,
             )
+        _plot_hlines(fig, variables_df, var_id)
 
         x_kwargs = {
             "title_text": "Month",
@@ -1168,8 +1172,6 @@ def build_diurnal_cycle_figures(
         else:
             fig = go.Figure()
 
-        _plot_hlines(fig, variables_df, var_id)
-
         styles = _line_styles(data_df, all_datasets)
         for dataset in all_datasets:
             series = _series_for(dataset, var_id)
@@ -1237,6 +1239,7 @@ def build_diurnal_cycle_figures(
                 row=2,
                 col=1,
             )
+        _plot_hlines(fig, variables_df, var_id)
 
         x_kwargs = {
             "title_text": "Hour",
@@ -1323,8 +1326,6 @@ def build_zonal_line_figures(
         else:
             fig = go.Figure()
 
-        _plot_hlines(fig, variables_df, var_id)
-
         styles = _line_styles(data_df, all_datasets)
         for dataset in all_datasets:
             series = _series_for(dataset, var_id)
@@ -1349,33 +1350,6 @@ def build_zonal_line_figures(
                 fig.add_trace(trace, row=1, col=1)
             else:
                 fig.add_trace(trace)
-
-        for lat_ref, label in [(0, "Equator"), (23.5, "N Tropic"), (-23.5, "S Tropic")]:
-            line_kwargs = {
-                "x": lat_ref,
-                "line": {"color": "rgba(150,150,150,0.45)", "width": 1, "dash": "dot"},
-            }
-            if has_bias:
-                fig.add_vline(
-                    row=1,
-                    col=1,
-                    annotation={
-                        "text": label,
-                        "font": {"size": 8, "color": "#aaa"},
-                        "y": 0.02,
-                    },
-                    **line_kwargs,
-                )
-                fig.add_vline(row=2, col=1, **line_kwargs)
-            else:
-                fig.add_vline(
-                    annotation={
-                        "text": label,
-                        "font": {"size": 8, "color": "#aaa"},
-                        "y": 0.02,
-                    },
-                    **line_kwargs,
-                )
 
         if has_bias:
             for dataset in all_datasets:
@@ -1417,6 +1391,35 @@ def build_zonal_line_figures(
                 row=2,
                 col=1,
             )
+        _plot_hlines(fig, variables_df, var_id)
+
+        # Drawn after the traces: add_vline skips a subplot without traces.
+        for lat_ref, label in [(0, "Equator"), (23.5, "N Tropic"), (-23.5, "S Tropic")]:
+            line_kwargs = {
+                "x": lat_ref,
+                "line": {"color": "rgba(150,150,150,0.45)", "width": 1, "dash": "dot"},
+            }
+            if has_bias:
+                fig.add_vline(
+                    row=1,
+                    col=1,
+                    annotation={
+                        "text": label,
+                        "font": {"size": 8, "color": "#aaa"},
+                        "y": 0.02,
+                    },
+                    **line_kwargs,
+                )
+                fig.add_vline(row=2, col=1, **line_kwargs)
+            else:
+                fig.add_vline(
+                    annotation={
+                        "text": label,
+                        "font": {"size": 8, "color": "#aaa"},
+                        "y": 0.02,
+                    },
+                    **line_kwargs,
+                )
 
         title_str = f"<b>{long_name}</b>" + (f"  [{units}]" if units else "")
         layout_kwargs = {
@@ -1610,7 +1613,7 @@ def build_depth_profile_figures(
         }
 
         y_kwargs_full = dict(
-            title_text="Depth",
+            title_text="Depth [m]",
             tickvals=depth_tickvals,
             ticktext=depth_ticktext,
             autorange="reversed",
@@ -1977,7 +1980,9 @@ def build_bar_figures(
                 "title": {"text": units or var_id},
                 "range": [min(x_vals) - x_range_pad, max(x_vals) + x_range_pad],
             },
-            yaxis={**_AXIS_STYLE, "title": ""},
+            # Horizontal bars draw the first category at the bottom; reversed,
+            # the benchmarked model (sorted first) ends up on top.
+            yaxis={**_AXIS_STYLE, "title": "", "autorange": "reversed"},
             barmode="overlay",
         )
         figures[var_id] = fig
@@ -2577,7 +2582,10 @@ def build_qbo_figures(
         styles = _line_styles(data_df, ds_order)
         _50hpa_pa = 5000.0
         for ds in ds_order:
-            sub = data_df[data_df["data_id"] == ds].dropna(subset=[var_id])
+            # A row without a pressure coordinate must not win the argmin.
+            sub = data_df[data_df["data_id"] == ds].dropna(
+                subset=[var_id, "air_pressure"]
+            )
             sub["data_type"].iloc[0]
             avail = sub["air_pressure"].unique()
             target = avail[int(np.argmin(np.abs(avail - _50hpa_pa)))]

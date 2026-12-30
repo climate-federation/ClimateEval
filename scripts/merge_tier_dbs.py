@@ -39,6 +39,9 @@ _DEDUP_KEYS = {
     "variables": "id",
     "raw_output": "data_id",
     "metrics": "data_id",
+    # Provenance: keep all runs, but a run merged before only once
+    "runs": "run_id",
+    "inputs": "run_id",
 }
 
 

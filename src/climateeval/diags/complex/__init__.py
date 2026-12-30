@@ -8,6 +8,7 @@ defined for each diagnostic separately.
 from __future__ import annotations
 
 from climateeval.diags.complex._base import ComplexDiagnostic
+from climateeval.diags.complex._biogeochemistry import ChlorophyllDriverCoupling
 from climateeval.diags.complex._consistency import (
     BudgetClosure,
     ClausiusClapeyronScaling,
@@ -30,6 +31,7 @@ from climateeval.diags.complex._forcing import (
     GFMIPPatchFeedback,
 )
 from climateeval.diags.complex._tem import TEMDiagnostic
+from climateeval.diags.complex._thermodynamics import InversionStrength, MSUTemperature
 from climateeval.diags.complex._transport import MeridionalHeatTransport
 from climateeval.diags.complex._variability import (
     BjerknesCompensation,
@@ -44,6 +46,7 @@ __all__ = [
     "ArcticAmplification",
     "BjerknesCompensation",
     "BudgetClosure",
+    "ChlorophyllDriverCoupling",
     "ClausiusClapeyronScaling",
     "ClearSkyLongwaveFeedback",
     "ComplexDiagnostic",
@@ -52,8 +55,10 @@ __all__ = [
     "GFMIPPatchFeedback",
     "GeostrophicBalance",
     "ITCZEnergyFluxEquator",
+    "InversionStrength",
     "LandOceanWarmingRatio",
     "MJOEastWestPowerRatio",
+    "MSUTemperature",
     "MeridionalHeatTransport",
     "PrecipitationBuoyancy",
     "TEMDiagnostic",

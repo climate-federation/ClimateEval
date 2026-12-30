@@ -16,6 +16,11 @@ from climateeval.diags.simple._annual_cycle_spatial_distribution import (
     AnnualCycleSpatialDistribution,
 )
 from climateeval.diags.simple._base import SimpleDiagnostic
+from climateeval.diags.simple._circulation import (
+    EddyDrivenJetLatitude,
+    HadleyCellEdge,
+    WalkerCirculationStrength,
+)
 from climateeval.diags.simple._depth_profile import DepthProfile
 from climateeval.diags.simple._diurnal_cycle import DiurnalCycle
 from climateeval.diags.simple._gulf_stream import SshGradient
@@ -25,9 +30,17 @@ from climateeval.diags.simple._heat_transport import (
 )
 from climateeval.diags.simple._histogram import Histogram
 from climateeval.diags.simple._hovmoller import Hovmoller
+from climateeval.diags.simple._land import (
+    LandAnnualCycleSpatialDistribution,
+    LandDiagnostic,
+    LandMap,
+    LandTotalAnnualCycle,
+    LandTotalTimeSeries,
+)
 from climateeval.diags.simple._map import Map, TrendMap
 from climateeval.diags.simple._nino34 import Nino34
 from climateeval.diags.simple._ohc import OceanHeatContentTimeSeries
+from climateeval.diags.simple._precipitation_statistics import PrecipitationStatistics
 from climateeval.diags.simple._qbo import QBO
 from climateeval.diags.simple._sea_ice import (
     SeaIceAreaAnnualCycle,
@@ -55,13 +68,21 @@ __all__ = [
     "AtlanticHeatTransportTimeseries",
     "DepthProfile",
     "DiurnalCycle",
+    "EddyDrivenJetLatitude",
+    "HadleyCellEdge",
     "Histogram",
     "Hovmoller",
+    "LandAnnualCycleSpatialDistribution",
+    "LandDiagnostic",
+    "LandMap",
+    "LandTotalAnnualCycle",
+    "LandTotalTimeSeries",
     "Map",
     "MeanTimeSeries",
     "Nino34",
     "OceanHeatContentTimeSeries",
     "OceanHeatTransportZonal",
+    "PrecipitationStatistics",
     "SeaIceAreaAnnualCycle",
     "SeaIceAreaTimeSeries",
     "SeaIceExtentAnnualCycle",
@@ -71,6 +92,7 @@ __all__ = [
     "SshGradient",
     "TimeSeriesNoPreprocessing",
     "TrendMap",
+    "WalkerCirculationStrength",
     "ZonalLine",
     "ZonalProfileAirPressure",
 ]
