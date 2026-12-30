@@ -47,7 +47,20 @@ SCORE_INFO: dict[str, tuple[str, str]] = {
         "averaged over diagnostics. Blue is better than the median, red worse; "
         "the boxed column is the mean over variables.",
     ),
+    "scoreboard": (
+        "Normalised score",
+        "Min-max normalised EMD per diagnostic and variable (1 = best, 0 = "
+        "worst of all datasets), averaged over the diagnostics per variable. "
+        "Blue is better; the boxed column is the overall score of the ranking.",
+    ),
 }
+#: (metric column, lower is better) of the metrics that enter the scores.
+_SCORED_METRICS: tuple[tuple[str, bool], ...] = (
+    ("weighted_rmse", True),
+    ("weighted_pearsonr", False),
+    ("weighted_emd", True),
+)
+OVERALL_COLUMN = "Overall score"
 ROLE_LABELS: dict[str, str] = {
     "to_benchmark": "Model",
     "reference": "Reference",
@@ -142,14 +155,18 @@ def build_leaderboard_data(
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Return (summary, detail) tables of the leaderboard.
 
-    The summary lists every dataset by overall score, best first. Only the
-    models are ranked; reference datasets (per ``roles``) keep their row as a
-    yardstick but get no rank number.
+    ``detail`` holds every metrics row with its ``tier`` and ``diagnostic``, a
+    min-max normalised ``_score_<metric>`` per metric (1 = best, 0 = worst of
+    the datasets in the same tier, diagnostic and variable; 0.5 when they all
+    tie) and their mean, ``_overall_score``. The summary lists every dataset
+    by the mean of its overall scores, best first. Only the models are ranked;
+    reference datasets (per ``roles``) keep their row as a yardstick but get
+    no rank number, and neither does a dataset without a single scored metric.
     """
     dfs = []
     for tier_label, tier_metrics in all_metrics.items():
         for diag_name, mdf in tier_metrics.items():
-            if mdf.empty:
+            if mdf is None or mdf.empty:
                 continue
             m = mdf.copy()
             m["tier"] = tier_label
@@ -161,11 +178,7 @@ def build_leaderboard_data(
     detail = pd.concat(dfs, ignore_index=True)
 
     score_cols: list[str] = []
-    for metric, lower_better in [
-        ("weighted_rmse", True),
-        ("weighted_pearsonr", False),
-        ("weighted_emd", True),
-    ]:
+    for metric, lower_better in _SCORED_METRICS:
         if metric not in detail.columns:
             continue
         col = f"_score_{metric}"
@@ -196,8 +209,9 @@ def build_leaderboard_data(
     is_ref = summary["data_id"].map(
         lambda d: (roles or {}).get(str(d), {}).get("role") == "reference",
     )
+    ranked = ~is_ref & summary["Overall Score"].notna()
     summary["Rank"] = np.nan
-    summary.loc[~is_ref, "Rank"] = np.arange(1, int((~is_ref).sum()) + 1, dtype=float)
+    summary.loc[ranked, "Rank"] = np.arange(1, int(ranked.sum()) + 1, dtype=float)
     return summary[["Rank", "data_id", "Overall Score"]].reset_index(drop=True), detail
 
 
@@ -212,7 +226,16 @@ def _render_summary_table(
     for _, row in summary_df.iterrows():
         data_id = str(row["data_id"])
         score = row["Overall Score"]
-        pct = f"{score * 100:.1f}"
+        if pd.isna(score):
+            score_html = "<td class='score-cell'>—</td>"
+        else:
+            pct = f"{score * 100:.1f}"
+            score_html = (
+                f"<td class='score-cell bar-cell'>"
+                f"<div class='bar-bg' style='width:{pct}%;'></div>"
+                f"<span class='bar-val'>{pct}%</span>"
+                f"</td>"
+            )
         is_model = (roles or {}).get(data_id, {}).get("role") == "to_benchmark"
         if pd.isna(row["Rank"]):
             rank_html, rank_cls, row_cls = "–", "", "is-ref"
@@ -226,10 +249,7 @@ def _render_summary_table(
             f"<tr class='{row_cls}'>"
             f"<td class='rank {rank_cls}'>{rank_html}</td>"
             f"<td>{html_module.escape(data_id)}{role_badge(data_id, roles)}</td>"
-            f"<td class='score-cell bar-cell'>"
-            f"<div class='bar-bg' style='width:{pct}%;'></div>"
-            f"<span class='bar-val'>{pct}%</span>"
-            f"</td>"
+            f"{score_html}"
             f"</tr>",
         )
     overall_label, overall_text = SCORE_INFO["overall"]
