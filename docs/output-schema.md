@@ -67,13 +67,17 @@ Coordinate columns by diagnostic:
 
 | Diagnostic | Coordinate columns |
 |---|---|
-| `AnnualCycle` | `month_number` (1–12) |
-| `AnnualCycleSpatialDistribution` | `month_number`, `lat`, `lon` |
-| `Map` | `latitude`, `longitude` |
-| `AnnualMeanTimeSeries` | `time` |
-| `ZonalLine` | `latitude` |
+| `Map`, `TrendMap`, `LandMap`, `SshGradient` | `latitude`, `longitude` |
+| `ZonalLine`, `OceanHeatTransportZonal` | `latitude` |
 | `ZonalProfileAirPressure` | `air_pressure`, `latitude` |
-| `HadleyCellEdge`, `EddyDrivenJetLatitude`, `WalkerCirculationStrength` | `time` (one value per year, season or month) |
+| `DepthProfile`, `AMOCDepthProfile` | `depth` |
+| Time series, `Nino34`, `AMOCTimeSeries`, `ACCTransportZonalTransect` and the other yearly or monthly indices | `time` |
+| `AnnualCycle`, `LandTotalAnnualCycle`, `SeaIceAreaAnnualCycle`, `SeaIceExtentAnnualCycle` | `month_number` (1–12) |
+| `AnnualCycleSpatialDistribution`, `LandAnnualCycleSpatialDistribution` | none (metrics only) |
+| `DiurnalCycle` | `hour` |
+| `Hovmoller` | `time`, `longitude` |
+| `QBO` | `time`, `air_pressure` |
+| `Histogram` | none; per variable `id` the bin centres in `<id>` and the density in `density_<id>` |
 | `MSUTemperature` | `time`; columns `tlt`, `tmt` (also `latitude`, `longitude` with `spatial: gridded`) |
 | `InversionStrength` | `time`; columns `eis`, `lts` (also `latitude`, `longitude` when gridded) |
 | `PrecipitationStatistics` | `time`; one column per `<variable id>_<statistic>_<season>` (not one column per variable `id`) |
@@ -102,7 +106,9 @@ Metadata for each variable in the diagnostic: `id`, `var_name`, `frequency`,
 `landsea_mask`, `ar6_regions_mask`, `timerange`, `units`, `anomaly`,
 `coordinates`, `derived`, `long_name`, `realm`, `standard_name`,
 `cmip6_table_id`. See [Variables & coordinates](variables.md) for the source
-metadata.
+metadata. The `units` are those of the diagnostic's output. They differ from the
+input if the diagnostic computes another quantity (e.g. `Sv` or `degrees_north`
+from a velocity).
 
 ## `data_sources` (all diagnostics)
 

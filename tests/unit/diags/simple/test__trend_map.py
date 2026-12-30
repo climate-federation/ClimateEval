@@ -31,4 +31,5 @@ def test__safely_preprocess(
 ) -> None:
     cube = diagnostic._safely_preprocess(cube_2d, variable_tas)
     assert cube.units == "K yr-1"
+    assert str(cube.units) == "K yr-1"  # not "3.17e-08 s-1.K"
     assert [c.name() for c in cube.dim_coords] == ["latitude", "longitude"]

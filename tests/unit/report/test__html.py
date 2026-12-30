@@ -753,8 +753,8 @@ def test_css_gradient_samples_the_colorscale_end_to_end() -> None:
     [
         ("Tier2_atmosphere_monthly", "Tier 2 Atmosphere Monthly"),
         ("output", "Output"),
-        ("tier3-ecs", "Tier 3 Ecs"),
-        ("run_r1i1p1f1", "Run R 1I 1P 1F 1"),
+        ("tier3-ecs", "Tier 3 ECS"),
+        ("run_r1i1p1f1", "Run R1i1p1f1"),
     ],
 )
 def test_stem_to_label(stem: str, label: str) -> None:
@@ -892,7 +892,7 @@ def test_leaderboard_section_embeds_the_scoreboard_under_the_given_suffix() -> N
     assert tables == {"lb-summary-x", "lb-detail-x"}
     assert "Benchmarked modelMODEL" in page.text_by_class["lb-compare"][0]
     assert "Compared withCMIP6-X" in page.text_by_class["lb-compare"][0]
-    assert "worse than median" in page.text_by_class["lb-legend"][0]
+    assert page.text_by_class["lb-legend"][0] == "worsebetter"
     # the inline script draws into the element the figure JSON is stored for
     draw = next(text for attrs, text in page.scripts if "_plotThemed" in text)
     assert "getElementById('scoreboard-graph-x')" in draw

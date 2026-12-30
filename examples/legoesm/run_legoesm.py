@@ -36,8 +36,6 @@ from climateeval.data import DataSourceInformation
 from climateeval.report import generate_portable_html
 from climateeval.suites import Suite
 
-logger = logger.opt(colors=True)
-
 # --- Configuration ---------------------------------------------------------
 # Directory with the model's CMORized NetCDF output (edit or set the env var).
 MODEL_CMOR_DIR = Path(

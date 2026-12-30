@@ -17,7 +17,7 @@ The `default` Pixi environment already includes the dev and test tools
 
 Linting is done with [ruff](https://docs.astral.sh/ruff/) (`select = ["ALL"]`),
 plus `mypy`, `codespell`, `yamllint` and a few file hygiene hooks, all wired
-through pre-commit and enforced in CI:
+through pre-commit. Run it before every push:
 
 ```bash
 pixi run pre-commit run --all-files
@@ -34,7 +34,7 @@ Tests use `pytest` (unit tests in `tests/unit/`, integration tests in
 
 ```bash
 pixi run pytest                 # everything (also runs doctests via --doctest-modules)
-pixi run pytest -n 2            # parallel, as CI runs it
+pixi run pytest -n 2            # parallel
 pixi run pytest tests/unit      # a subset
 pixi run pytest --cov=climateeval --cov-report=html
 ```
@@ -61,9 +61,9 @@ diagnostics, variables, data sources, suites) — is documented in
 
 Extending ClimateEval, in brief:
 
-- **New diagnostic** — subclass `Diagnostic` under `src/climateeval/diags/`,
-  implement `_preprocess()` and set the `_FINAL_COORDINATES` /
-  `_OUTPUT_*_TABLE` class variables; reference it by class path in a suite.
+- **New diagnostic** — subclass `SimpleDiagnostic` (implement `_preprocess()` and
+  set the class variable `_final_coordinates`) or `ComplexDiagnostic` under
+  `src/climateeval/diags/`; reference it by class path in a suite.
 - **New variable** — add it to `variables.yml` (and any coordinate to
   `coordinates.yml`) and regenerate the docs.
 - **New data source** — subclass `DataSource` under `src/climateeval/data/`.

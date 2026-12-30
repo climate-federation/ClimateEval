@@ -340,6 +340,10 @@ def _render_detail_table(
     )
 
 
+#: Scoreboards with more columns show the colours only.
+_MAX_LABELLED_COLUMNS = 30
+
+
 def build_scoreboard_figure(
     all_metrics: dict[str, dict[str, pd.DataFrame]],
     metric: Literal["weighted_emd", "weighted_rmse"] = "weighted_emd",
@@ -428,7 +432,8 @@ def build_scoreboard_figure(
             [f"{v:.3g}" if np.isfinite(v) else "" for v in row]
             for row in raw_pivot.values
         ]
-        heatmap_kwargs = dict(zmin=0, zmax=zmax)
+        # A high raw metric is bad (red), a high relative score is good (blue)
+        heatmap_kwargs = dict(zmin=0, zmax=zmax, colorscale="RdBu_r")
         metric_label = METRIC_INFO.get(metric, (metric, ""))[0]
         colorbar_title = f"{metric_label}<br>(lower = better)"
         title_note = f"{metric_label} per variable, blue = lower = better"
@@ -449,21 +454,21 @@ def build_scoreboard_figure(
             "tickvals": [-1.0, -0.5, 0.0, 0.5, 1.0],
             "ticktext": [mintext, "-0.5", "0", "0.5", "1.0"],
         }
-        heatmap_kwargs = dict(zmin=-1.0, zmax=1.0)
+        heatmap_kwargs = dict(zmin=-1.0, zmax=1.0, colorscale="RdBu")
         metric_label = METRIC_INFO.get(metric, (metric, ""))[0]
         colorbar_title = "Relative score (blue = better)"
         title_note = f"Relative score = 1 − {metric_label} / median {metric_label}"
-        hover_tmpl = "%{y}<br><b>%{x}</b>: %{z:.1f}%<extra></extra>"
+        hover_tmpl = "%{y}<br><b>%{x}</b>: %{z:.2f}<extra></extra>"
 
     fig = go.Figure(
         go.Heatmap(
             z=z,
             x=x_labels,
             y=y_labels,
-            colorscale="RdBu",
             **heatmap_kwargs,
             text=text_annots,
-            texttemplate="%{text}",
+            # The numbers of many narrow cells would overlap (they are on hover)
+            texttemplate="%{text}" if len(x_labels) <= _MAX_LABELLED_COLUMNS else "",
             textfont={"size": 9},
             hovertemplate=hover_tmpl,
             colorbar={

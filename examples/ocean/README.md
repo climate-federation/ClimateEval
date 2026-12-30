@@ -115,10 +115,6 @@ exclusive node) rather than a login node — see `run.slurm` for a template.
 `run_ocean_diagnostics.py` builds `report.html` automatically at the end, by
 calling `climateeval.report.generate_portable_html()` on the result databases.
 
-That requires the **`climateeval.report`** module, which currently lives on the
-`kd/ocean-diag-report` branch. On a checkout without it the diagnostics still
-run and write the `.ddb` files — only the HTML step is skipped (with a note).
-
 To (re)build the report from existing databases without re-running the
 diagnostics:
 

@@ -1315,8 +1315,8 @@ def test_bar_figure_has_one_bar_per_dataset_grouped_by_type() -> None:
 
     assert fig.layout.title.text == TAS_TITLE
     assert fig.layout.xaxis.title.text == "K"
-    # 15 % of the value span on either side, so the labels are not clipped
-    assert tuple(fig.layout.xaxis.range) == pytest.approx((1 - 0.6, 5 + 0.6))
+    # from zero, with 15 % padding so the labels are not clipped
+    assert tuple(fig.layout.xaxis.range) == pytest.approx((0, 5.75))
     assert fig.layout.height == 150 + 34 * 4
 
 
@@ -1345,7 +1345,7 @@ def test_bar_figure_single_value_unknown_type_and_missing_units() -> None:
     (bars,) = fig.data  # no legend entry for an unknown data type
     assert list(bars.marker.color) == ["#aaaaaa"]
     assert list(bars.text) == ["-4"]
-    assert tuple(fig.layout.xaxis.range) == pytest.approx((-4.6, -3.4))
+    assert tuple(fig.layout.xaxis.range) == pytest.approx((-4.6, 0))
     # no metadata for this variable: its id labels the title and the axis
     assert fig.layout.title.text == "<b>ecs</b>"
     assert fig.layout.xaxis.title.text == "ecs"
@@ -1795,6 +1795,8 @@ def test_finish_legends_assumes_plotly_default_top_margin() -> None:
         ("annual_mean_timeseries", "TimeSeries", "Annual Mean Time Series"),
         ("annual_cycle", "AnnualCycle", "Annual Cycle"),
         ("sea-ice_NH_extent", "TimeSeries", "Sea Ice NH Extent"),
+        ("EddyDrivenJetLatitude", "TimeSeries", "Eddy Driven Jet Latitude"),
+        ("msu_temperature", "TimeSeries", "MSU Temperature"),
         ("", "Hovmoller", "Hovmöller"),
         ("__", "Map", "Map"),
         ("", "Custom", "Custom"),

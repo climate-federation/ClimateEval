@@ -157,14 +157,19 @@ class Diagnostic(ABC):
         variables: Iterable[Variable],
         *,
         reference_timeranges: Mapping[Variable, str] | None = None,
+        output_units: Mapping[Variable, str] | None = None,
     ) -> ibis.Table:
         """Get variables table.
 
         The ``reference_timerange`` column (window of the reference, if it
         differs from ``timerange``) is only present if any variable has one.
+        ``output_units`` replace the units of variables for which the diagnostic
+        computes another quantity (e.g. a latitude from a wind).
         """
         sorted_variables = sorted(set(variables))
         df = pd.DataFrame(sorted_variables)
+        if output_units:
+            df["units"] = [output_units.get(v, v.units) for v in sorted_variables]
         if reference_timeranges:
             df["reference_timerange"] = [
                 reference_timeranges.get(v, "") for v in sorted_variables

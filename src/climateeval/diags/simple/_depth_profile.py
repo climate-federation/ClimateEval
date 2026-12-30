@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import iris.analysis
+import numpy as np
 from esmvalcore.preprocessor import (
     climate_statistics,
     extract_levels,
@@ -69,7 +70,11 @@ class DepthProfile(SimpleDiagnostic):
         """Preprocess data."""
         with setup_esmvaltool_config_and_logging():
             cube = climate_statistics(cube, "mean", "full")
+            # The linear interpolation ignores masks (land would count as water
+            # with the value below the mask), but it propagates NaNs.
+            cube = cube.copy(np.ma.filled(cube.data.astype(float), np.nan))
             cube = extract_trajectory(cube, self._lats, self._lons, self._n_points)
+            cube.data = np.ma.masked_invalid(cube.data)
             # The section points share a single dimension (with latitude and
             # longitude as auxiliary coordinates on it); average over it.
             cube = cube.collapsed(["latitude", "longitude"], iris.analysis.MEAN)

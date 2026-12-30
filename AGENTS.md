@@ -37,7 +37,7 @@ pixi install
 pixi run pytest
 pixi run pytest --cov=climateeval --cov-report=html
 
-# Lint (ruff + mypy + more, via pre-commit; enforced in CI)
+# Lint (ruff + mypy + more, via pre-commit; run before every push)
 pixi run pre-commit run --all-files
 
 # Benchmark a model vs ERA5 + CMIP6 and write an HTML report (quickest start)
@@ -91,7 +91,7 @@ tests/                        # unit/ + integration/ + sample_data/
 ### Suites (`src/climateeval/suites/`)
 
 - `_base.py` - `Suite` class: reads a YAML suite definition, builds diagnostics, orchestrates execution, and writes results to an Ibis/DuckDB backend. Each diagnostic becomes an **attached database named after its `name:` field** in the YAML.
-- `*.yml` - the shipped suites, organised into tiers of increasing complexity: **Tier 1** sanity/consistency (`Tier1_sanity_checks`, `Tier1_consistency_checks`, `Tier1_control_consistency`), **Tier 2** mean state vs observations (`Tier2_atmosphere_monthly`, `Tier2_ocean_monthly` (and its parts `Tier2_ocean_2d`, `Tier2_ocean_3d`, `Tier2_ocean_acc`, `Tier2_ocean_amoc`), `Tier2_sea_ice_monthly`, `Tier2_land_monthly`), **Tier 3** variability/processes/feedbacks (`Tier3_dynamics`, `Tier3_atmosphere_subdaily`, `Tier3_ecs`, `Tier3_covariances`, `Tier3_daily_dynamics`, `Tier3_coupled_variability`, `Tier3_ocean_bgc_coupling`, `Tier3_itcz_efe`, `Tier3_amip_erf`, `Tier3_patch_feedback`, `Tier3_aerosol_erf`, `Tier3_circulation`, `Tier3_precip_statistics`, `Tier3_tropical_profile`). Format: [docs/suites.md](docs/suites.md).
+- `*.yml` - the shipped suites, organised into tiers of increasing complexity: **Tier 1** sanity/consistency (`Tier1_sanity_checks`, `Tier1_consistency_checks`, `Tier1_control_consistency`), **Tier 2** mean state vs observations (`Tier2_atmosphere_monthly`, `Tier2_ocean_monthly` (and its parts `Tier2_ocean_2d`, `Tier2_ocean_3d`, `Tier2_ocean_acc`, `Tier2_ocean_amoc`), `Tier2_sea_ice_monthly`, `Tier2_land_monthly`), **Tier 3** variability/processes/feedbacks (`Tier3_dynamics`, `Tier3_atmosphere_subdaily`, `Tier3_ecs`, `Tier3_forced_response`, `Tier3_transport`, `Tier3_covariances`, `Tier3_daily_dynamics`, `Tier3_coupled_variability`, `Tier3_ocean_bgc_coupling`, `Tier3_itcz_efe`, `Tier3_amip_erf`, `Tier3_patch_feedback`, `Tier3_aerosol_erf`, `Tier3_circulation`, `Tier3_precip_statistics`, `Tier3_tropical_profile`). Format: [docs/suites.md](docs/suites.md).
 
 ### Data Sources (`src/climateeval/data/`)
 
@@ -139,8 +139,8 @@ for inspecting the output, and [docs/usage.md](docs/usage.md) for the walkthroug
 
 - Variables with `derived: true` in YAML are derived via ESMValTool's derive module
 - `_preprocess()` must be implemented by each diagnostic subclass
-- Final coordinates are specified via the `_FINAL_COORDINATES` class variable (ensures data has expected dimensions)
-- `_OUTPUT_DATA_TABLE` and `_OUTPUT_METRICS_TABLE` class variables control which tables a diagnostic outputs
+- Final coordinates are specified via the `_final_coordinates` class variable (ensures data has expected dimensions)
+- `_output_data_table` and `_output_metrics_table` class variables control which tables a diagnostic outputs
 - Metrics use ESMValTool's `distance_metric` function (`weighted_rmse`, `weighted_pearsonr`, `weighted_emd`)
 - `fail_on_missing_data` diagnostic kwarg controls whether missing data raises errors or logs warnings
 - Suites support custom `diagnostic_kwargs` and `variable_kwargs` for customization

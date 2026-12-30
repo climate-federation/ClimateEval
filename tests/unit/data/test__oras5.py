@@ -3,6 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
+import dask.array as da
 import ibis
 import iris
 import numpy as np
@@ -15,6 +16,7 @@ import climateeval.data._oras5
 from climateeval import Variable
 from climateeval._provenance import PROVENANCE_SCHEMA, RunRecorder
 from climateeval.data import ORAS5, DataSourceInformation
+from climateeval.data._oras5 import _share_horizontal_coordinates
 from climateeval.exceptions import DownloadError, MissingDataError
 
 if TYPE_CHECKING:
@@ -339,6 +341,27 @@ def test_load_native_cube_2d(raw_dir: Path, grid_dir: Path) -> None:
         )
         np.testing.assert_allclose(coord.points, grid.coord(name).points.T)
     assert not cube.coords("depth")
+
+
+def test_share_horizontal_coordinates() -> None:
+    """Equal coordinates are loaded once, different ones are kept."""
+
+    def lazy_cube(offset: float) -> Cube:
+        points = da.from_array(np.arange(6.0).reshape(2, 3) + offset)
+        coord = AuxCoord(points, standard_name="latitude", units="degrees")
+        return Cube(np.zeros((2, 3)), aux_coords_and_dims=[(coord, (0, 1))])
+
+    first, same, other = lazy_cube(0.0), lazy_cube(0.0), lazy_cube(1.0)
+    callback = _share_horizontal_coordinates()
+    for cube in (first, same, other):
+        callback(cube, None, "file.nc")
+
+    assert not any(c.coord("latitude").has_lazy_points() for c in (first, same, other))
+    assert np.shares_memory(
+        first.coord("latitude").core_points(),
+        same.coord("latitude").core_points(),
+    )
+    np.testing.assert_array_equal(other.coord("latitude").points[0], [1.0, 2.0, 3.0])
 
 
 @pytest.mark.usefixtures("grid_dir")

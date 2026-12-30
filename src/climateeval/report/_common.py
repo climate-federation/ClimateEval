@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pandas as pd
 
@@ -24,6 +26,25 @@ def _variable_row(var_id: str, variables_df: pd.DataFrame | None) -> pd.DataFram
     if variables_df is None or "id" not in variables_df.columns:
         return pd.DataFrame()
     return variables_df[variables_df["id"] == var_id]
+
+
+_ACRONYMS = {
+    word.lower(): word
+    for word in (
+        *("ACC", "AMIP", "AMOC", "ECS", "EFE", "ENSO", "ERF", "ITCZ", "MJO", "MSU"),
+        *("OHC", "QBO", "SSH", "TEM", "BGC", "CO2", "2D", "3D"),
+    )
+}
+
+
+def _prettify_name(name: str) -> str:
+    """Turn ``snake_case``, ``kebab-case`` or ``CamelCase`` into a title."""
+    words = re.sub(r"([a-z0-9])([A-Z][a-z])", r"\1 \2", name)
+    words = words.replace("_", " ").replace("-", " ")
+    return " ".join(
+        _ACRONYMS.get(w.lower(), w if w.isupper() else w.capitalize())
+        for w in words.split()
+    )
 
 
 def _var_label(var_id: str, variables_df: pd.DataFrame | None) -> tuple[str, str]:

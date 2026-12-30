@@ -35,6 +35,7 @@ import iris
 from iris.util import equalise_attributes, unify_time_units
 
 from climateeval.data import DataSourceInformation
+from climateeval.report import generate_portable_html
 from climateeval.suites import Suite
 
 # ---------------------------------------------------------------------------
@@ -171,16 +172,7 @@ def run(suite_name: str, variables: tuple, timerange: str, db: str) -> Path:
 
 
 def build_report(db_paths: list[Path]) -> None:
-    """Build the HTML report if the (optional) report module is available."""
-    try:
-        from climateeval.report import generate_portable_html  # noqa: PLC0415
-    except ImportError:
-        print(
-            "climateeval.report is not installed (it lives on the "
-            "'kd/ocean-diag-report' branch); skipping the HTML report. "
-            f"Result databases are in {RESULTS_DIR}.",
-        )
-        return
+    """Build the HTML report."""
     html = generate_portable_html(db_paths, offline=True, model_name=MODEL_INFO.name)
     report = RESULTS_DIR / "report.html"
     report.write_text(html)

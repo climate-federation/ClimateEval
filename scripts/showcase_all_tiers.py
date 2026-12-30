@@ -1,295 +1,279 @@
-"""Showcase: run every tier on MPI-ESM1-2-HR historical and build one report.
+"""Showcase: run the shipped suites of all tiers with real data.
 
-Benchmarks MPI-ESM1-2-HR (historical, r1i1p1f1) against ERA5 / observations and
-CMIP6 (via each suite's built-in references and ``other_data``) across ALL
-tiers, writing one DuckDB database per tier and a single combined interactive
-HTML report. It exists to develop and sanity-check the report/visualizations:
-running every tier exercises every diagnostic and figure type in one go.
+Benchmarks MPI-ESM1-2-LR against the staged observations, ERA5 and CMIP6, one
+DuckDB database per suite. The figures of the documentation are made from these
+databases (see `make_docs_figures.py`); running every suite also exercises every
+diagnostic and figure type.
 
-Fail-soft: a tier whose input data is missing or errors is logged and skipped,
-so the report is built from whatever succeeded (useful for spotting what does
-and does not work).
+- `Tier3_amip_erf` uses IPSL-CM6A-LR: MPI-ESM1-2-LR has no amip-4xCO2 run.
+- `Tier3_patch_feedback` is left out: its GFMIP runs are not in the CMIP6 archive.
 
-Meant to run on DKRZ Levante (the paths point at the shared CMIP6 archive and
-Manuel's reference pool). It reads a lot of data, so submit it to a compute
-node -- see scripts/submit_showcase.sh.
+Fail-soft: missing references are skipped, and a failed suite does not affect
+the others. The paths are those of DKRZ Levante. It reads a lot of data, so
+submit it with `scripts/submit_showcase.sh`, which runs the suites in parallel.
 
-    pixi run python scripts/showcase_all_tiers.py                 # write showcase_output/report.html
-    pixi run python scripts/showcase_all_tiers.py --serve         # interactive server instead
-    pixi run python scripts/showcase_all_tiers.py --skip-existing # reuse existing .ddb files
+    python scripts/showcase_all_tiers.py --list
+    python scripts/showcase_all_tiers.py --suite Tier1_sanity_checks
+    python scripts/showcase_all_tiers.py            # all suites, one after another
 """
 
 from __future__ import annotations
 
 import argparse
-import re
+import os
 import sys
-import warnings
+import time
+import traceback
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
 
-import iris
 from iris.cube import CubeList
-from iris.util import equalise_attributes, unify_time_units
 from loguru import logger
 
-from climateeval._config import setup_iris_combine_policy
+from climateeval._loader import find_cmor_files, load_cmor_dir
 from climateeval.data import DataSourceInformation
-from climateeval.report import generate_portable_html, serve
 from climateeval.suites import Suite
 
-logger.remove()
-logger.add(
-    sys.stdout,
-    level="INFO",
-    format="<green>{time:HH:mm:ss}</green> | <level>{level:<8}</level> | {message}",
+ARCHIVE = Path("/work/ik1017/CMIP6/data/CMIP6")
+#: Directories with staged references; the first one with a variable is used.
+REFERENCES = (
+    Path("/work/bb1596/b384036/climateval_obs"),
+    Path("/work/bd1179/b309141/climateeval_input"),
 )
+OUTDIR = Path(os.environ.get("CLIMATEEVAL_RESULTS_DIR", "showcase_output"))
 
-# --- Configuration ---------------------------------------------------------
-MODEL = "MPI-ESM1-2-HR"
-INSTITUTE = "MPI-M"
+MODELS = {
+    "MPI-ESM1-2-LR": "MPI-M",
+    "IPSL-CM6A-LR": "IPSL",
+}
 VARIANT = "r1i1p1f1"
+ACTIVITY = {"hist-aer": "DAMIP", "amip-4xCO2": "CFMIP"}
 
-_ARCHIVE = Path("/work/ik1017/CMIP6/data/CMIP6/CMIP") / INSTITUTE / MODEL
-HIST = _ARCHIVE / "historical" / VARIANT
-ABRUPT = _ARCHIVE / "abrupt-4xCO2" / VARIANT
-PICTRL = _ARCHIVE / "piControl" / VARIANT
-
-DATA_ROOT = Path("/work/bd1179/b309141/climateeval_input")
-OUTDIR = Path(__file__).resolve().parent.parent / "showcase_output"
-PORT = 8771
-
-# One time range per tier. ClimateEval drops any reference that does not cover
-# the requested start year, so the monthly window starts in 2001 -- after the
-# latest-starting atmosphere reference (CERES-EBAF begins in 2000) -- so ERA5/
-# obs comparisons and metrics are actually produced. (A few later references,
-# e.g. RAPID/AMOC from 2004, may still be dropped; narrow the window per tier if
-# you need them.) The daily/sub-daily tiers use shorter windows to bound volume.
-MON_RANGE = "20010101/20141231"
-DYN_RANGE = "20050101/20141231"
-SUB_RANGE = "20130101/20141231"
-_MON_YEARS = (2001, 2014)
-_DYN_YEARS = (2005, 2014)
-_SUB_YEARS = (2013, 2014)
-_ECS_YEARS = (1850, 2009)  # ~150 yr of abrupt-4xCO2 / piControl for the Gregory fit
-
-_OCEAN_VARS = ["tos", "so", "thetao", "chl", "msftmz", "msftyz", "mlotst"]
-_ECS_VARS = ["rsdt", "rsut", "rlut", "tas"]
-
-DATA_INFO = DataSourceInformation(
-    name=MODEL,
-    category="CMIP6",
-    institute=INSTITUTE,
-    exp="historical",
-    variant=VARIANT,
-    references=(
-        "https://www.wdc-climate.de/ui/cmip6?input=CMIP6.CMIP.MPI-M.MPI-ESM1-2-HR",
-    ),
+_RAD = "rsdt rsut rlut"
+_SURFACE = "rsds rsus rlds rlus hfss hfls"
+_ATMOSPHERE = (
+    f"{_RAD} rlutcs rsutcs {_SURFACE} tas ts pr ta ua va hus clt clwvi clivi prw psl "
+    "ps evspsbl zg"
 )
-DIAG_KWARGS = {
-    "data_root_dir": DATA_ROOT,
-    "fail_on_missing_data": False,
-    "fail_on_metric_error": False,
-    "download_missing_data": False,
+
+
+@dataclass(frozen=True)
+class Run:
+    """One suite with its input.
+
+    `inputs` maps experiments to `<table>: <variables>` and a time range.
+    """
+
+    timerange: str | None
+    inputs: dict[str, tuple[dict[str, str], str | None]]
+    keys: dict[str, str] | None = None  # experiment -> key of a complex suite
+    model: str = "MPI-ESM1-2-LR"
+
+
+def _historical(timerange: str, **tables: str) -> Run:
+    return Run(timerange, {"historical": (tables, timerange)})
+
+
+_MON = "20010101/20141231"
+_CONTROL = "18500101/20491231"
+_ECS = "18500101/19991231"
+_FX = {"fx": "sftlf areacella"}
+
+RUNS: dict[str, Run] = {
+    "Tier1_sanity_checks": _historical(_MON, Amon=_ATMOSPHERE),
+    "Tier1_consistency_checks": _historical(_MON, Amon=_ATMOSPHERE),
+    "Tier1_control_consistency": Run(
+        None,
+        {"piControl": ({"Amon": f"{_RAD} {_SURFACE} pr prw tas"}, _CONTROL)},
+        {"piControl": "picontrol"},
+    ),
+    "Tier2_atmosphere_monthly": _historical(_MON, Amon=_ATMOSPHERE),
+    "Tier2_land_monthly": _historical("20010101/20131231", Lmon="gpp", **_FX),
+    "Tier2_ocean_monthly": _historical(
+        "20050101/20141231",
+        Omon="tos sos so thetao chl mlotst zos uo msftmz hfbasin",
+    ),
+    "Tier2_ocean_2d": _historical(_MON, Omon="tos sos zos mlotst"),
+    # The staged ORAS5 salinity covers 2000-2002, the velocity 1979-1992
+    "Tier2_ocean_3d": _historical("20000101/20021231", Omon="so thetao"),
+    "Tier2_ocean_acc": _historical("19830101/19921231", Omon="uo"),
+    "Tier2_ocean_amoc": _historical("20050101/20141231", Omon="msftmz hfbasin"),
+    "Tier2_sea_ice_monthly": _historical(_MON, SImon="siconc"),
+    "Tier3_dynamics": _historical(
+        "20050101/20141231", day="pr rlut", Oday="tos", Amon="ua"
+    ),
+    # The staged 3-hourly ERA5 precipitation covers the year 2000
+    "Tier3_atmosphere_subdaily": _historical("20000101/20001231", **{"3hr": "pr"}),
+    "Tier3_circulation": _historical(_MON, Amon="ua va psl"),
+    "Tier3_precip_statistics": _historical("20050101/20141231", day="pr"),
+    "Tier3_tropical_profile": Run(
+        None,
+        {"amip": ({"Amon": "ta ts ps hurs"}, _MON), "historical": (_FX, None)},
+        {"amip": "amip", "historical": "amip"},
+    ),
+    "Tier3_covariances": Run(
+        None,
+        {"historical": ({"Amon": "rlutcs ts pr ta zg hus"}, _MON)},
+        {"historical": "historical"},
+    ),
+    "Tier3_itcz_efe": Run(
+        None,
+        {"historical": ({"Amon": f"{_RAD} {_SURFACE} pr"}, _MON)},
+        {"historical": "historical"},
+    ),
+    "Tier3_ocean_bgc_coupling": Run(
+        None,
+        {
+            "historical": (
+                {"Omon": "chl tos mlotst", "SImon": "siconc"},
+                "19980101/20141231",
+            ),
+        },
+        {"historical": "historical"},
+    ),
+    "Tier3_transport": Run(
+        None,
+        {"piControl": ({"Amon": f"{_RAD} {_SURFACE}"}, _CONTROL)},
+        {"piControl": "picontrol"},
+    ),
+    "Tier3_coupled_variability": Run(
+        None,
+        {"piControl": ({"Amon": f"{_RAD} {_SURFACE} ts pr", "Omon": "tos"}, _CONTROL)},
+        {"piControl": "picontrol"},
+    ),
+    "Tier3_daily_dynamics": Run(
+        None,
+        {"historical": ({"day": "ua zg pr"}, "20050101/20141231")},
+        {"historical": "day"},
+    ),
+    "Tier3_ecs": Run(
+        None,
+        {e: ({"Amon": f"{_RAD} tas"}, _ECS) for e in ("abrupt-4xCO2", "piControl")},
+        {"abrupt-4xCO2": "4xco2", "piControl": "picontrol"},
+    ),
+    "Tier3_forced_response": Run(
+        None,
+        {
+            e: ({"Amon": f"{_RAD} tas", **_FX}, _ECS)
+            for e in ("abrupt-4xCO2", "piControl")
+        },
+        {"abrupt-4xCO2": "4xco2", "piControl": "picontrol"},
+    ),
+    "Tier3_aerosol_erf": Run(
+        None,
+        {
+            "piControl": ({"Amon": f"{_RAD} tas"}, _CONTROL),
+            "abrupt-4xCO2": ({"Amon": f"{_RAD} tas"}, _ECS),
+            "hist-aer": ({"Amon": f"{_RAD} tas"}, None),
+        },
+        {"piControl": "picontrol", "abrupt-4xCO2": "4xco2", "hist-aer": "histaer"},
+    ),
+    "Tier3_amip_erf": Run(
+        None,
+        {e: ({"Amon": _RAD}, "19790101/20141231") for e in ("amip", "amip-4xCO2")},
+        {"amip": "amip", "amip-4xCO2": "amip4xco2"},
+        model="IPSL-CM6A-LR",
+    ),
 }
 
-_PERIOD = re.compile(r"_(\d{4})\d+-(\d{4})\d+\.nc$")
-# ---------------------------------------------------------------------------
+
+def stage_references(root: Path) -> Path:
+    """Link the staged references of all directories into one data root."""
+    for directory in REFERENCES:
+        for source in sorted(directory.glob("*/*/*")):
+            link = root / source.relative_to(directory)
+            link.parent.mkdir(parents=True, exist_ok=True)
+            if not link.exists():
+                try:
+                    link.symlink_to(source)
+                except FileExistsError:  # created by a parallel run
+                    pass
+    return root
 
 
-def _overlaps(name: str, years: tuple[int, int]) -> bool:
-    """True if the file's time span (parsed from its name) overlaps ``years``."""
-    m = _PERIOD.search(name)
-    if not m:
-        return True  # time-invariant or unparseable: keep it
-    start, end = int(m.group(1)), int(m.group(2))
-    return start <= years[1] and end >= years[0]
+def load(run: Run) -> tuple[CubeList | dict[str, CubeList], list | dict[str, list]]:
+    """Load the model output of a suite and list its files."""
+    data: dict[str, CubeList] = {}
+    files: dict[str, list[Path]] = {}
+    for exp, (tables, timerange) in run.inputs.items():
+        base = ARCHIVE / ACTIVITY.get(exp, "CMIP") / MODELS[run.model] / run.model / exp
+        key = run.keys[exp] if run.keys else exp
+        for table, variables in tables.items():
+            for variable in variables.split():
+                path = base / VARIANT / table / variable
+                if not path.is_dir():
+                    logger.warning(f"No {table}/{variable} of {run.model} {exp}")
+                    continue
+                kwargs = {"timerange": None if table == "fx" else timerange}
+                data.setdefault(key, CubeList()).extend(load_cmor_dir(path, **kwargs))
+                files.setdefault(key, []).extend(find_cmor_files(path, **kwargs))
+    if run.keys:
+        return data, files
+    return data["historical"], files["historical"]
 
 
-def _latest_version_dir(var_dir: Path) -> Path | None:
-    """Return the newest ``v<date>`` directory under a variable's grid folder."""
-    for grid in ("gn", "gr", "gn1", "gr1"):
-        grid_dir = var_dir / grid
-        if grid_dir.is_dir():
-            versions = sorted(p for p in grid_dir.glob("v*") if p.is_dir())
-            if versions:
-                return versions[-1]
-    return None
-
-
-def _load_table(
-    exp_dir: Path,
-    mip: str,
-    variables: list[str] | None,
-    years: tuple[int, int],
-) -> CubeList:
-    """Load a CMOR table's variables (latest version, files overlapping years)."""
-    table_dir = exp_dir / mip
-    cubes: CubeList = CubeList([])
-    if not table_dir.is_dir():
-        logger.warning("No {} table under {}", mip, exp_dir)
-        return cubes
-    var_dirs = (
-        [table_dir / v for v in variables]
-        if variables
-        else sorted(p for p in table_dir.iterdir() if p.is_dir())
+def run_suite(name: str) -> None:
+    """Run one suite and write its database."""
+    start = time.time()
+    run = RUNS[name]
+    data, files = load(run)
+    information = DataSourceInformation(
+        name=run.model,
+        category="CMIP6",
+        institute=MODELS[run.model],
+        exp=next(iter(run.inputs)),
+        variant=VARIANT,
     )
-    for var_dir in var_dirs:
-        vdir = _latest_version_dir(var_dir) if var_dir.is_dir() else None
-        if vdir is None:
-            continue
-        for nc in sorted(vdir.glob("*.nc")):
-            if not _overlaps(nc.name, years):
-                continue
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                cubes.extend(iris.load(str(nc)))
-    if cubes:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            equalise_attributes(cubes)
-            unify_time_units(cubes)
-            cubes = cubes.concatenate()
-    logger.info("Loaded {} cube(s) from {}/{}", len(cubes), exp_dir.name, mip)
-    return cubes
-
-
-def _safe(thunk: Callable[[], Any], default: Any) -> Any:
-    """Run a loader, returning ``default`` (and logging) if it raises."""
-    try:
-        return thunk()
-    except Exception as exc:  # noqa: BLE001
-        logger.error("Data load failed: {}", exc)
-        return default
-
-
-def _load_dynamics() -> CubeList:
-    """Daily pr/rlut (day), daily tos (Oday) and monthly ua (Amon) for Tier 3."""
-    cubes: CubeList = CubeList([])
-    cubes.extend(_load_table(HIST, "day", ["pr", "rlut"], _DYN_YEARS))
-    cubes.extend(_load_table(HIST, "Oday", ["tos"], _DYN_YEARS))
-    cubes.extend(_load_table(HIST, "Amon", ["ua"], _DYN_YEARS))
-    return cubes
-
-
-def _load_ecs() -> dict[str, CubeList]:
-    """abrupt-4xCO2 and piControl radiation/temperature for the ECS diagnostic."""
-    with setup_iris_combine_policy():
-        return {
-            "4xco2": _load_table(ABRUPT, "Amon", _ECS_VARS, _ECS_YEARS),
-            "picontrol": _load_table(PICTRL, "Amon", _ECS_VARS, _ECS_YEARS),
-        }
-
-
-def _run_suite(
-    suite_name: str,
-    data: Any,
-    timerange: str | None,
-    *,
-    skip_existing: bool,
-) -> Path | None:
-    """Run one tier suite (fail-soft) and return its database path, or None."""
-    db = OUTDIR / f"{suite_name}.ddb"
-    if skip_existing and db.is_file():
-        logger.info("Reusing existing {}", db.name)
-        return db
-    if not data:
-        logger.warning("{}: no input data, skipping", suite_name)
-        return None
-    try:
-        if db.is_file():
-            db.unlink()
-        Path(str(db) + ".wal").unlink(missing_ok=True)
-        variable_kwargs = {"timerange": timerange} if timerange else {}
-        suite = Suite(
-            suite_name,
-            diagnostic_kwargs=DIAG_KWARGS,
-            variable_kwargs=variable_kwargs,
-        )
-        logger.info("Running {} ...", suite_name)
-        suite.get_database(data, DATA_INFO, database_resource=f"duckdb://{db}")
-        logger.success("  wrote {}", db.name)
-    except Exception as exc:  # noqa: BLE001
-        logger.error("  {} FAILED: {}", suite_name, exc)
-        if db.is_file():
-            db.unlink()
-        return None
-    return db
-
-
-def main() -> None:
-    """Run all tiers on MPI-ESM1-2-HR and build the combined report."""
-    parser = argparse.ArgumentParser(
-        description="Run every ClimateEval tier on MPI-ESM1-2-HR and build a report.",
+    suite = Suite(
+        name,
+        diagnostic_kwargs={
+            "data_root_dir": stage_references(OUTDIR / "references"),
+            "fail_on_missing_data": False,
+            "fail_on_metric_error": False,
+            "download_missing_data": False,
+        },
+        variable_kwargs={"timerange": run.timerange} if run.timerange else {},
     )
+    database = OUTDIR / f"{name}.ddb"
+    temporary = OUTDIR / f"{name}.tmp.ddb"
+    temporary.unlink(missing_ok=True)
+    con = suite.get_database(
+        data,
+        information,
+        database_resource=f"duckdb://{temporary}",
+        input_files=files,
+    )
+    con.disconnect()
+    temporary.replace(database)  # only complete databases get the final name
+    logger.success(f"{name}: {time.time() - start:.0f} s")
+
+
+def main() -> int:
+    """Run the selected suites."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--suite", action="append", choices=RUNS, metavar="NAME")
+    parser.add_argument("--list", action="store_true", help="List the suites and exit.")
     parser.add_argument(
-        "--serve",
-        action="store_true",
-        help="Serve interactively instead of writing report.html.",
-    )
-    parser.add_argument(
-        "--skip-existing",
-        action="store_true",
-        help="Reuse any tier .ddb that already exists.",
+        "--skip-existing", action="store_true", help="Keep existing databases."
     )
     args = parser.parse_args()
+    if args.list:
+        print("\n".join(RUNS))
+        return 0
+    logger.remove()
+    logger.add(sys.stdout, level="INFO")
     OUTDIR.mkdir(parents=True, exist_ok=True)
-
-    written: list[Path] = []
-
-    def run(name: str, data: Any, timerange: str | None) -> None:
-        db = _run_suite(name, data, timerange, skip_existing=args.skip_existing)
-        if db is not None:
-            written.append(db)
-
-    # Tier 1 + Tier 2 atmosphere all read monthly Amon: load it once and reuse.
-    amon = _safe(lambda: _load_table(HIST, "Amon", None, _MON_YEARS), CubeList([]))
-    run("Tier1_sanity_checks", amon, MON_RANGE)
-    run("Tier1_consistency_checks", amon, MON_RANGE)
-    run("Tier2_atmosphere_monthly", amon, MON_RANGE)
-    del amon
-
-    # Tier 2 ocean + sea ice.
-    run(
-        "Tier2_ocean_monthly",
-        _safe(lambda: _load_table(HIST, "Omon", _OCEAN_VARS, _MON_YEARS), CubeList([])),
-        MON_RANGE,
-    )
-    run(
-        "Tier2_sea_ice_monthly",
-        _safe(lambda: _load_table(HIST, "SImon", ["siconc"], _MON_YEARS), CubeList([])),
-        MON_RANGE,
-    )
-
-    # Tier 3 variability / processes / feedbacks.
-    run("Tier3_dynamics", _safe(_load_dynamics, CubeList([])), DYN_RANGE)
-    run(
-        "Tier3_atmosphere_subdaily",
-        _safe(lambda: _load_table(HIST, "3hr", ["pr"], _SUB_YEARS), CubeList([])),
-        SUB_RANGE,
-    )
-    run("Tier3_ecs", _safe(_load_ecs, {}), None)
-
-    if not written:
-        logger.error("No tier databases were produced -- check the data paths.")
-        raise SystemExit(1)
-    logger.info(
-        "Produced {} tier(s): {}",
-        len(written),
-        ", ".join(p.stem for p in sorted(written)),
-    )
-
-    if args.serve:
-        logger.info("Serving at http://127.0.0.1:{} (Ctrl-C to stop)", PORT)
-        serve(sorted(written), model_name=MODEL, host="127.0.0.1", port=PORT, open_browser=False)
-        return
-
-    report = OUTDIR / "report.html"
-    report.write_text(
-        generate_portable_html(sorted(written), offline=True, model_name=MODEL),
-    )
-    logger.success("Report written: {}", report)
+    failed = []
+    for name in args.suite or RUNS:
+        if args.skip_existing and (OUTDIR / f"{name}.ddb").is_file():
+            continue
+        try:
+            run_suite(name)
+        except Exception:  # noqa: BLE001
+            logger.error(f"{name} failed:\n{traceback.format_exc()}")
+            failed.append(name)
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
