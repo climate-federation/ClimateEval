@@ -27,6 +27,10 @@ from climateeval._utils import (
 )
 from climateeval.exceptions import CoordinateError, MissingDataError
 from tests._utils import assert_masked_array_allclose
+from tests.sample_data.create_sample_data_sources import (
+    get_air_pressure_coord,
+    get_simple_3d_cube,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -615,3 +619,70 @@ def test__has_split_variables_ignores_timeless_fields(cube_2d: Cube) -> None:
         CubeList([timeless, timeless.copy()]),
     )
     assert climateeval._utils._has_split_variables(CubeList([cube_2d, cube_2d.copy()]))
+
+
+def test_get_prepared_cube_clips_to_timerange(cubes: CubeList) -> None:
+    # The sample data holds one month in each of 1970, 1971 and 1972
+    variable = Variable("tas", "tas", "mon", timerange="19700101/19711231")
+    cube = get_prepared_cube(cubes, variable)
+    assert cube.shape == (2, 3, 2)
+    years = [
+        d.year for d in cube.coord("time").units.num2date(cube.coord("time").points)
+    ]
+    assert years == [1970, 1971]
+    np.testing.assert_allclose(cube.data, cubes[0].data[:2])
+    # The input data is not modified
+    assert cubes[0].shape == (3, 3, 2)
+
+
+def test_get_prepared_cube_extracts_vertical_level() -> None:
+    ta = get_simple_3d_cube(
+        get_air_pressure_coord(),  # 1000 and 800 hPa
+        var_name="ta",
+        standard_name="air_temperature",
+        units="K",
+    )
+    variable = Variable(
+        "ta900",
+        "ta",
+        "mon",
+        vertical_level=VerticalLevel("air_pressure", "hPa", 900.0),
+    )
+
+    cube = get_prepared_cube(CubeList([ta]), variable)
+
+    # The level dimension is gone and the values are interpolated half way
+    assert cube.shape == (3, 3, 2)
+    assert not cube.coords("air_pressure", dim_coords=True)
+    assert cube.coord("air_pressure").points == pytest.approx([900.0])
+    assert cube.coord("air_pressure").units == "hPa"
+    np.testing.assert_allclose(cube.data, ta.data.mean(axis=1))
+    assert cube.units == "K"
+    # The input data is not modified
+    assert ta.coord("air_pressure").units == "Pa"
+
+
+def test_get_prepared_cube_derives_missing_variable(cube_2d: Cube) -> None:
+    rlut = cube_2d.copy()
+    rlut.var_name = "rlut"
+    rlut.standard_name = "toa_outgoing_longwave_flux"
+    rlut.units = "W m-2"
+    rlutcs = rlut.copy(rlut.core_data() + 30.0)
+    rlutcs.var_name = "rlutcs"
+    rlutcs.standard_name = "toa_outgoing_longwave_flux_assuming_clear_sky"
+    lwcre = Variable("lwcre", "lwcre", "mon")
+    assert lwcre.derived
+
+    cube = get_prepared_cube(CubeList([rlut, rlutcs]), lwcre)
+
+    # Longwave cloud radiative effect: clear-sky minus all-sky outgoing flux
+    assert cube.shape == cube_2d.shape
+    assert cube.units == "W m-2"
+    np.testing.assert_allclose(cube.data, 30.0)
+
+
+def test_get_prepared_cube_missing_derived_input_fail(cube_2d: Cube) -> None:
+    rlut = cube_2d.copy()
+    rlut.var_name = "rlut"
+    with pytest.raises(ConstraintMismatchError):
+        get_prepared_cube(CubeList([rlut]), Variable("lwcre", "lwcre", "mon"))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ftplib
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -32,6 +33,29 @@ GPP_FILE_PATTERN = r"GPP\.ANN\.CRUNCEPv6\.monthly\.\d{4}\.nc$"
 
 #: Land fraction (in %) of the 0.5 degree FLUXCOM grid.
 LAND_FRACTION_FILE = "landfraction.720.360.nc"
+
+#: Timeout (in seconds) of every blocking operation on the FTP connection.
+FTP_TIMEOUT = 60.0
+
+
+class _FLUXCOMDownloader(FTPDownloader):
+    """Anonymous FTP downloader that times out instead of blocking forever.
+
+    ESMValTool's :class:`FTPDownloader` opens its connection without a
+    timeout, so a node without outbound FTP access (e.g. a compute node) would
+    hang rather than fail.
+
+    """
+
+    def connect(self) -> None:
+        """Connect to the FTP server."""
+        self._client = ftplib.FTP(self.server, timeout=FTP_TIMEOUT)  # noqa: S321
+        self._client.login()
+
+    def close(self) -> None:
+        """Close the connection (if there is one)."""
+        if self._client is not None:
+            self._client.close()
 
 
 class FLUXCOM(ESMValToolCMORizerDataSource):
@@ -139,21 +163,24 @@ class FLUXCOM(ESMValToolCMORizerDataSource):
         with tempfile.TemporaryDirectory() as tmp_name:
             tmp_dir = Path(tmp_name)
             with self._set_esmvaltool_output_dir(tmp_dir):
-                downloader = FTPDownloader(
+                downloader = _FLUXCOMDownloader(
                     original_data_dir=tmp_dir,
                     server=FTP_SERVER,
                     dataset=self.name,
                     dataset_info=dataset_info,
                     overwrite=False,
                 )
-                downloader.connect()
-                downloader.download_folder(
-                    f"{FTP_DIR}/CRUNCEPv6/raw/monthly/",
-                    filter_files=GPP_FILE_PATTERN,
-                )
-                downloader.download_file(
-                    f"{FTP_DIR}/landfraction/{LAND_FRACTION_FILE}",
-                )
+                try:
+                    downloader.connect()
+                    downloader.download_folder(
+                        f"{FTP_DIR}/CRUNCEPv6/raw/monthly/",
+                        filter_files=GPP_FILE_PATTERN,
+                    )
+                    downloader.download_file(
+                        f"{FTP_DIR}/landfraction/{LAND_FRACTION_FILE}",
+                    )
+                finally:
+                    downloader.close()
 
             land_fraction_path = self._format_land_fraction(
                 Path(downloader.local_folder) / LAND_FRACTION_FILE,

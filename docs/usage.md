@@ -34,7 +34,7 @@ compares against ERA5/GPCP/CERES-EBAF references and CMIP6 historical models.
 |---|---|
 | `--name NAME` | Model name shown in the report (default: derived from the CMOR file names). |
 | `--suite NAME` | Suite name or YAML path; repeat for several suites. |
-| `--timerange A/B` | ISO time range applied to every dataset. |
+| `--timerange A/B` | ISO time range applied to every dataset. Default `19790101/20141231`, except `19800101/20131231` for `Tier2_land_monthly` (the period FLUXCOM covers). |
 | `--data-root DIR` | Directory with staged reference datasets. |
 | `--download` | Download missing references (ERA5 needs `~/.cdsapirc`). |
 | `-o, --out DIR` | Output directory (default `<name>_benchmark/`). |
@@ -174,7 +174,9 @@ con = suite.get_database(cubes, data_info, input_files=input_files)
 > **Time ranges.** One `timerange` is applied to *every* dataset, model and
 > reference alike. Each reference covers a different period, so pick a window
 > they all overlap — a reference that doesn't cover the requested start year is
-> dropped.
+> dropped. `climateeval benchmark` therefore runs `Tier2_land_monthly` over
+> 1980–2013 (FLUXCOM's coverage) unless `--timerange` is given; an explicit
+> `--timerange` applies to every selected suite.
 
 ## Inspect the results
 

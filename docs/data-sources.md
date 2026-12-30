@@ -110,7 +110,14 @@ land fraction is formatted on the same grid as `sftlf` and attached to every
 CMIP6 land variables (e.g. `gpp`) are downloaded together with the model's
 `sftlf` and `areacella`, taken from any experiment or member of the same model
 and grid if the dataset itself has none. Models without `sftlf` are skipped by
-the land diagnostics.
+the land diagnostics; their data is not stored, so a later run looks for the
+land fraction again.
+
+FLUXCOM only covers 1980–2013, and a reference that does not cover the
+requested `timerange` is dropped, so pick a time range inside that period.
+`climateeval benchmark --suite Tier2_land_monthly` does so by default. The FTP
+connection times out after 60 s, so a node without outbound FTP access fails
+with a download error instead of hanging.
 
 `ESACCISeaIceNH` / `ESACCISeaIceSH` are the two hemispheres of one ESA CCI
 sea-ice concentration record (they share their `name`, and differ in `variant`,

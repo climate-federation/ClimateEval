@@ -7,6 +7,7 @@ import pytest
 from cf_units import Unit
 from iris.coords import DimCoord
 from iris.cube import Cube, CubeList
+from loguru import logger
 
 from climateeval.data import DataSourceInformation
 from climateeval.diags.complex import AerosolERF, Amip4xCO2ERF, GFMIPPatchFeedback
@@ -143,6 +144,8 @@ def test_clip_window_to_record() -> None:
     assert clip_window_to_record(window, 1850, 2014) == (2005, 2014)
     # The window never slides before the start of the record
     assert clip_window_to_record(window, 2001, 2014) == (2005, 2014)
+    # ... nor does it shrink when the record starts inside it
+    assert clip_window_to_record(window, 2012, 2030) == (2012, 2021)
     # A record shorter than the window is used whole
     assert clip_window_to_record(window, 2012, 2014) == (2012, 2014)
     assert clip_window_to_record(window, 2008, 2014) == (2008, 2014)
@@ -421,3 +424,37 @@ def test_aerosol_erf_shifts_a_window_the_run_does_not_reach() -> None:
     last_year = CONTROL_FIRST_YEAR + AEROSOL_YEARS - 1
     assert row["aerosol_window_last_year"] == last_year
     assert row["aerosol_window_first_year"] == last_year - 9
+
+
+def test_aerosol_erf_parallel_segment_outside_the_control_record() -> None:
+    """A branch year beyond the control falls back to the long-term mean."""
+    data = _aerosol_data(with_branch_time=True)
+    for cube in data["histaer"]:
+        # The child claims to have branched in year 2500 of a control that
+        # ends in 1909
+        cube.attributes["branch_time_in_parent"] = (
+            2500 - CONTROL_FIRST_YEAR
+        ) * DAYS_PER_YEAR
+    diag = AerosolERF(
+        "aerosol_erf",
+        fail_on_missing_data=True,
+        download_missing_data=False,
+        evaluation_window=EVALUATION_WINDOW,
+    )
+    messages: list[str] = []
+    handle = logger.add(lambda message: messages.append(str(message)), level="WARNING")
+    try:
+        row = _row(diag.get_output(data, _info()))
+    finally:
+        logger.remove(handle)
+
+    assert row["aerosol_parallel_segment"] == 0.0
+    assert row["aerosol_erf"] == pytest.approx(
+        _expected_erf(CONTROL_FIRST_YEAR, CONTROL_FIRST_YEAR + CONTROL_YEARS - 1),
+        abs=2e-3,
+    )
+    assert any(
+        "the parallel piControl segment 2520-2529 lies outside the control "
+        "record 1850-1909" in message
+        for message in messages
+    )
