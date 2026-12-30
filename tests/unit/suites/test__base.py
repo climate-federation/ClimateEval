@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from importlib import resources
 from pathlib import Path
-from typing import Any, ClassVar, Self
+from typing import TYPE_CHECKING, Any, ClassVar, Self, cast
 
 import ibis
 import pandas as pd
@@ -13,6 +13,9 @@ import yaml
 from climateeval.diags._base import Diagnostic, DiagnosticOutput
 from climateeval.suites import Suite
 from climateeval.suites._base import resolve_suite_definition_file
+
+if TYPE_CHECKING:
+    from climateeval.data import DataSourceInformation
 
 SUITES_YML_DIR: Path = Path(str(resources.files("tests.unit.suites"))) / "suites_yml"
 
@@ -200,6 +203,11 @@ class _StubDiagnostic(Diagnostic):
         )
 
 
+# The stub diagnostic only passes the data information on, so a string will do
+MODEL_A = cast("DataSourceInformation", "model_a")
+MODEL_B = cast("DataSourceInformation", "model_b")
+
+
 @pytest.fixture
 def stub_suite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Suite:
     monkeypatch.setattr(_StubDiagnostic, "calls", [])
@@ -236,7 +244,7 @@ def test_get_diagnostics_passes_settings_and_kwargs(stub_suite: Suite) -> None:
 
 
 def test_get_database_writes_one_database_per_diagnostic(stub_suite: Suite) -> None:
-    connection = stub_suite.get_database("the data", "model_a")
+    connection = stub_suite.get_database("the data", MODEL_A)
 
     assert {"first", "second"} <= set(connection.list_databases())
     for name, value in (("first", 1.0), ("second", 2.0)):
@@ -266,11 +274,11 @@ def test_get_database_append_accumulates_rows(
     tmp_path: Path,
 ) -> None:
     resource = f"duckdb://{tmp_path / 'out.ddb'}"
-    stub_suite.get_database("data", "model_a", database_resource=resource).disconnect()
+    stub_suite.get_database("data", MODEL_A, database_resource=resource).disconnect()
 
     connection = stub_suite.get_database(
         "data",
-        "model_b",
+        MODEL_B,
         database_resource=resource,
         append=True,
     )
@@ -291,7 +299,7 @@ def test_get_database_append_creates_missing_databases(
     resource = f"duckdb://{tmp_path / 'fresh.ddb'}"
     connection = stub_suite.get_database(
         "data",
-        "model_a",
+        MODEL_A,
         database_resource=resource,
         append=True,
     )
@@ -305,6 +313,6 @@ def test_get_database_without_append_fails_on_existing_database(
     tmp_path: Path,
 ) -> None:
     resource = f"duckdb://{tmp_path / 'out.ddb'}"
-    stub_suite.get_database("data", "model_a", database_resource=resource).disconnect()
+    stub_suite.get_database("data", MODEL_A, database_resource=resource).disconnect()
     with pytest.raises(Exception, match="first"):
-        stub_suite.get_database("data", "model_b", database_resource=resource)
+        stub_suite.get_database("data", MODEL_B, database_resource=resource)
