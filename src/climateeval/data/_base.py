@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from functools import wraps
 from pathlib import Path
 from pprint import pformat
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -11,12 +12,13 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from loguru import logger
 
 from climateeval._loader import _overlaps_years, _timerange_years
+from climateeval._provenance import loading, not_recording
 from climateeval._utils import get_prepared_cube, load_cubes
 from climateeval.data._utils import facet_to_str
 from climateeval.exceptions import DownloadError
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
 
     from iris.cube import Cube, CubeList
     from xarray import Dataset
@@ -72,10 +74,45 @@ def _paths_within_timerange(paths: list[Path], timerange: str | None) -> list[Pa
     return kept
 
 
+def _attribute_loaded_files(get_cube: Callable[..., Cube]) -> Callable[..., Cube]:
+    """Attribute the files loaded by ``get_cube`` to its source and variable."""
+
+    @wraps(get_cube)
+    def wrapper(
+        self: DataSource,
+        data_root_dir: Path | str,
+        variable: Variable,
+        **kwargs: Any,
+    ) -> Cube:
+        with loading(self.id, variable.id):
+            return get_cube(self, data_root_dir, variable, **kwargs)
+
+    return wrapper
+
+
+def _ignore_loaded_files(download: Callable[..., list[Path]]) -> Callable[..., Any]:
+    """Keep the temporary files read by ``download`` out of the provenance."""
+
+    @wraps(download)
+    def wrapper(self: DataSource, *args: Any, **kwargs: Any) -> list[Path]:
+        with not_recording():
+            return download(self, *args, **kwargs)
+
+    return wrapper
+
+
 class DataSource(ABC):
     """Manage data source."""
 
     _information: ClassVar[DataSourceInformation]
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        """Record the provenance of sources that load their data themselves."""
+        super().__init_subclass__(**kwargs)
+        if "get_cube" in cls.__dict__:
+            cls.get_cube = _attribute_loaded_files(cls.get_cube)  # type: ignore[method-assign]
+        if "download" in cls.__dict__:
+            cls.download = _ignore_loaded_files(cls.download)  # type: ignore[method-assign]
 
     def __getattr__(self, name: str) -> Any:
         """Access attributes."""
@@ -106,6 +143,7 @@ class DataSource(ABC):
     def download(self, variable: Variable, data_root_dir: Path | str) -> list[Path]:
         """Download data."""
 
+    @_attribute_loaded_files
     def get_cube(
         self,
         data_root_dir: Path | str,

@@ -3,6 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
+import ibis
 import iris
 import numpy as np
 import pytest
@@ -12,6 +13,7 @@ from iris.cube import Cube
 
 import climateeval.data._oras5
 from climateeval import Variable
+from climateeval._provenance import PROVENANCE_SCHEMA, RunRecorder
 from climateeval.data import ORAS5, DataSourceInformation
 from climateeval.exceptions import DownloadError, MissingDataError
 
@@ -448,3 +450,30 @@ def test_get_cube(
     assert cube.var_name == "tos"
     assert cube.units == "degC"
     assert cube.coord("latitude").has_bounds()
+
+
+# ----------------------------------------------------------------------------
+# Provenance
+# ----------------------------------------------------------------------------
+
+
+def test_grid_file_is_recorded(
+    raw_dir: Path,
+    grid_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw_name = ORAS5._RAW_VARIABLE_INFO["tos"][0]
+    paths = _write_raw(raw_dir, raw_name)
+    monkeypatch.setattr(
+        climateeval.data._oras5,
+        "get_prepared_cube",
+        lambda cubes, _variable: cubes[0],
+    )
+    connection = ibis.connect("duckdb://")
+
+    with RunRecorder(connection, data_id="model"):
+        ORAS5().get_cube("unused", Variable("tos", "tos", "mon"))
+
+    inputs = connection.table("inputs", database=PROVENANCE_SCHEMA).to_pandas()
+    recorded = inputs[inputs["data_source_id"] == "reanalysis_ORAS5"]["path"]
+    assert set(recorded) == {str(p) for p in (*paths, grid_dir / "oras5_mesh_T.nc")}

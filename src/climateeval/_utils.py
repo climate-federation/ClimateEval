@@ -31,6 +31,7 @@ from climateeval._config import (
     setup_esmvaltool_config_and_logging,
     setup_iris_combine_policy,
 )
+from climateeval._provenance import record_inputs
 from climateeval._variable import VARIABLES
 from climateeval.exceptions import CoordinateError, MissingDataError
 
@@ -165,6 +166,7 @@ def load_cubes(uris: str | Path | Iterable[str] | Iterable[Path]) -> CubeList:
             combined = raw.combine()
             if len(combined) <= len(cubes):
                 cubes = combined
+    record_inputs(uri_list)
     warn_on_split_variables(cubes)
     return cubes
 

@@ -16,6 +16,8 @@ Subcommands
     running any diagnostics.
 ``climateeval report DB [DB ...]``
     Serve or export a report for existing result databases.
+``climateeval verify DB``
+    Check whether the input files recorded in a result database have changed.
 ``climateeval suites list``
     List the shipped evaluation suites.
 """
@@ -29,7 +31,6 @@ import importlib.util
 import json
 import os
 import re
-import socket
 import sys
 import threading
 import time
@@ -283,6 +284,16 @@ def _add_benchmark_parser(subparsers: Any) -> None:
         action="store_true",
         help="Also render static PNG figures into <out>/static_figures/.",
     )
+    parser.add_argument(
+        "--fingerprint",
+        choices=("size-mtime", "sha256"),
+        default="size-mtime",
+        help=(
+            "How to fingerprint the input files for `climateeval verify`: by "
+            "size and modification time, or by a SHA256 that reads every file "
+            "completely (default: size-mtime)."
+        ),
+    )
     parser.add_argument("--institute", default="", help="Institute (provenance).")
     parser.add_argument("--exp", default="", help="Experiment (provenance).")
     parser.add_argument("--variant", default="", help="Variant label (provenance).")
@@ -468,6 +479,58 @@ def _add_report_parser(subparsers: Any) -> None:
     parser.set_defaults(func=_cmd_report)
 
 
+def _add_verify_parser(subparsers: Any) -> None:
+    parser = subparsers.add_parser(
+        "verify",
+        help="Check whether the inputs of a result database have changed.",
+        description=(
+            "Compare the input files recorded in a result database with the "
+            "files on disk and report each as unchanged, changed, missing or "
+            "unknown. Exit status: 0 if no input is changed or missing, 1 if "
+            "any is, 2 if the database cannot be read."
+        ),
+    )
+    parser.add_argument("db", type=Path, metavar="FILE", help="DuckDB .ddb file.")
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Print a machine-readable JSON report instead of the table.",
+    )
+    parser.set_defaults(func=_cmd_verify)
+
+
+def _cmd_verify(args: argparse.Namespace) -> None:
+    import duckdb
+
+    from climateeval._provenance import verify_database
+
+    if not args.db.is_file():
+        logger.error("Database not found: {}", args.db)
+        raise SystemExit(2)
+    try:
+        report = verify_database(args.db)
+    except duckdb.Error as exc:
+        logger.error("Cannot read {}: {}", args.db, exc)
+        raise SystemExit(2) from exc
+
+    if not report["provenance"]:
+        logger.warning("{} has no provenance, so nothing can be verified", args.db)
+    if args.json:
+        print(json.dumps(report, indent=2))  # noqa: T201
+    else:
+        for file in report["inputs"]:
+            sources = ", ".join(file["data_source_ids"])
+            print(  # noqa: T201
+                f"  {file['status']:<9}  {file['path'] or '(path not recorded)'}"
+                f"  [{sources}]",
+            )
+        counts = ", ".join(f"{n} {status}" for status, n in report["summary"].items())
+        print(f"Summary: {counts}")  # noqa: T201
+
+    if report["summary"]["changed"] or report["summary"]["missing"]:
+        raise SystemExit(1)
+
+
 def _add_suites_parser(subparsers: Any) -> None:
     parser = subparsers.add_parser(
         "suites",
@@ -556,7 +619,7 @@ def _cmd_benchmark(args: argparse.Namespace) -> None:  # noqa: PLR0915 - orchest
         logger.warning("--share is ignored with --serve (no HTML file is written).")
 
     logger.info("Loading ClimateEval (this can take a few seconds)…")
-    from climateeval._loader import load_cmor_dir
+    from climateeval._loader import find_cmor_files, load_cmor_dir
     from climateeval.data import DataSourceInformation
     from climateeval.report import (
         generate_portable_html,
@@ -571,6 +634,7 @@ def _cmd_benchmark(args: argparse.Namespace) -> None:  # noqa: PLR0915 - orchest
 
     with _spinner("Loading model data"):
         cubes = load_cmor_dir(args.model, timerange=args.timerange)
+        input_files = find_cmor_files(args.model, timerange=args.timerange)
     if not cubes:
         msg = f"No NetCDF data found in {args.model}"
         raise SystemExit(msg)
@@ -596,10 +660,10 @@ def _cmd_benchmark(args: argparse.Namespace) -> None:  # noqa: PLR0915 - orchest
     suite_names = args.suite or [DEFAULT_SUITE]
     user_name = _full_user_name()
     run_info = {
-        "Data": str(args.model.resolve()),
+        # Reports can be public: neither the full path nor the host name
+        "Data": args.model.resolve().name,
         "Time range": args.timerange,
         "Suites": ", ".join(Path(s).stem for s in suite_names),
-        "Host": socket.gethostname(),
     }
 
     db_paths: list[Path] = []
@@ -616,7 +680,13 @@ def _cmd_benchmark(args: argparse.Namespace) -> None:  # noqa: PLR0915 - orchest
         stem = Path(suite_name).stem
         logger.info(f"Running suite '{stem}' (timerange {args.timerange})")
         with _spinner(f"Running suite '{stem}' [{i}/{n_suites}]"):
-            suite.get_database(cubes, info, database_resource=f"duckdb://{db_path}")
+            suite.get_database(
+                cubes,
+                info,
+                database_resource=f"duckdb://{db_path}",
+                input_files=input_files,
+                fingerprint=args.fingerprint,
+            )
         logger.info(f"Wrote database {db_path}")
         db_paths.append(db_path)
 
@@ -730,6 +800,8 @@ def main(argv: list[str] | None = None) -> None:
             "  climateeval benchmark model/Amon --name MyModel --share\n"
             "      benchmark and publish the report to DKRZ Swift as a\n"
             "      public link (see docs/reporting.md)\n"
+            "  climateeval verify results/my_suite.ddb\n"
+            "      check whether the input files have changed since the run\n"
             "  climateeval suites list\n"
             "      list the shipped evaluation suites\n"
             "\n"
@@ -741,6 +813,7 @@ def main(argv: list[str] | None = None) -> None:
     _add_benchmark_parser(subparsers)
     _add_check_parser(subparsers)
     _add_report_parser(subparsers)
+    _add_verify_parser(subparsers)
     _add_suites_parser(subparsers)
 
     args = parser.parse_args(argv)
