@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 from plotly.colors import sample_colorscale
 
-from climateeval.report._db import detect_diag_type, read_database
+from climateeval.report._db import detect_diag_type, read_database, read_run_summary
 from climateeval.report._figures import (
     _CATEGORY_ORDER,
     _DIAG_LABELS,
@@ -252,7 +252,7 @@ def _render_toolbar(
         f"<input class='search-input' type='search' placeholder='Search variables' "
         f"aria-label='Search variables' oninput='searchPlots(this.value)'></div>"
         f"<div class='toolbar-sep'></div>"
-        f"<span class='toolbar-db' title='{html_module.escape(str(db_path))}'>"
+        f"<span class='toolbar-db' title='{html_module.escape(db_path.name)}'>"
         f"{html_module.escape(db_path.name)}</span>"
         f"</div>"
     )
@@ -808,8 +808,8 @@ def generate_portable_html(
 ) -> str:
     """Read one or more databases and produce a self-contained HTML string.
 
-    ``run_info`` is extra run metadata (e.g. model data path, time range)
-    rendered as chips in the page header.
+    ``run_info`` is extra run metadata (e.g. model data, time range) rendered
+    as chips in the page header, after version and time of the recorded runs.
     """
     from climateeval.report._figures import _coastlines
 
@@ -848,6 +848,7 @@ def generate_portable_html(
         raise ValueError(msg)
 
     now = datetime.now(tz=UTC).strftime("%Y-%m-%d %H:%M UTC")
+    run_info = {**read_run_summary(db_paths), **(run_info or {})}
 
     # ── Sidebar ──
     sidebar_items = _render_sidebar([(tier_id, label) for tier_id, label, *_ in tiers])

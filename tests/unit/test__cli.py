@@ -35,7 +35,7 @@ def test_help_exits_cleanly() -> None:
     assert excinfo.value.code == 0
 
 
-@pytest.mark.parametrize("command", ["benchmark", "check", "report"])
+@pytest.mark.parametrize("command", ["benchmark", "check", "report", "verify"])
 def test_subcommand_help(command: str) -> None:
     with pytest.raises(SystemExit) as excinfo:
         main([command, "--help"])
@@ -216,10 +216,8 @@ class _RecordingSuite:
     def __init__(self, name: str, **kwargs: Any) -> None:
         self._run = {"suite": name, **kwargs}
 
-    def get_database(self, cubes: Any, _info: Any, *, database_resource: str) -> None:
-        self.runs.append(
-            {**self._run, "cubes": cubes, "database_resource": database_resource},
-        )
+    def get_database(self, cubes: Any, _info: Any, **kwargs: Any) -> None:
+        self.runs.append({**self._run, "cubes": cubes, **kwargs})
 
 
 def test_benchmark_uses_suite_default_timeranges(
@@ -236,6 +234,11 @@ def test_benchmark_uses_suite_default_timeranges(
         climateeval._loader,
         "load_cmor_dir",
         lambda _path, timerange: [f"cubes of {timerange}"],
+    )
+    monkeypatch.setattr(
+        climateeval._loader,
+        "find_cmor_files",
+        lambda _path, timerange: [f"files of {timerange}"],
     )
     report_calls: list[dict[str, Any]] = []
 
@@ -270,6 +273,9 @@ def test_benchmark_uses_suite_default_timeranges(
     assert atmosphere["cubes"] == ["cubes of 19790101/20141231"]
     assert land["variable_kwargs"] == {"timerange": "19800101/20131231"}
     assert land["cubes"] == ["cubes of 19800101/20131231"]
+    # The provenance of a suite lists the files of its own time range
+    assert atmosphere["input_files"] == ["files of 19790101/20141231"]
+    assert land["input_files"] == ["files of 19800101/20131231"]
     assert land["database_resource"] == f"duckdb://{out_dir}/Tier2_land_monthly.ddb"
     (report_call,) = report_calls
     assert report_call["run_info"]["Time range"] == (
@@ -654,7 +660,6 @@ def benchmark_stubs(monkeypatch: pytest.MonkeyPatch) -> types.SimpleNamespace:
     )
     monkeypatch.setattr(climateeval.report, "serve", serve)
     monkeypatch.setattr(_cli, "_full_user_name", lambda: "Jane Doe")
-    monkeypatch.setattr(_cli.socket, "gethostname", lambda: "testhost")
     return stubs
 
 
@@ -707,10 +712,10 @@ def test_benchmark_writes_databases_and_report(
         "model_name": "X",
         "user_name": "Jane Doe",
         "run_info": {
-            "Data": str(tmp_path.resolve()),
+            # Neither the full path nor the host name
+            "Data": tmp_path.name,
             "Time range": "19790101/20141231",
             "Suites": "Tier2_atmosphere_monthly",
-            "Host": "testhost",
         },
     }
     assert (out_dir / "X_report.html").read_text(encoding="utf-8") == (
