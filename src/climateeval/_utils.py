@@ -36,7 +36,7 @@ from climateeval._variable import VARIABLES
 from climateeval.exceptions import CoordinateError, MissingDataError
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
     from iris.cube import Cube
 
@@ -175,7 +175,10 @@ def get_time_window(cube: Cube) -> str:
     )
 
 
-def load_cubes(uris: str | Path | Iterable[str] | Iterable[Path]) -> CubeList:
+def load_cubes(
+    uris: str | Path | Iterable[str] | Iterable[Path],
+    callback: Callable[[Cube, Any, str], None] | None = None,
+) -> CubeList:
     """Load Iris cubes.
 
     Files of one variable whose *coordinate* metadata disagrees (a per-file
@@ -184,14 +187,14 @@ def load_cubes(uris: str | Path | Iterable[str] | Iterable[Path]) -> CubeList:
     that variable rather than failing. When that happens, reload without
     combining, reconcile the coordinates (:mod:`climateeval._combine`) and
     combine again; anything still split is reported as a warning naming the
-    variable.
+    variable. ``callback`` is the load callback of iris.
     """
     # The URIs are read twice below; a generator would be exhausted.
     uri_list: list[str | Path] = [uris] if isinstance(uris, (str, Path)) else list(uris)
     with setup_iris_combine_policy():
-        cubes = iris.load(uri_list)
+        cubes = iris.load(uri_list, callback=callback)
         if _has_split_variables(cubes):
-            raw = CubeList(iris.load_raw(uri_list))
+            raw = CubeList(iris.load_raw(uri_list, callback=callback))
             normalise_coordinates(raw)
             combined = raw.combine()
             if len(combined) <= len(cubes):

@@ -39,7 +39,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import iris
 import numpy as np
@@ -56,9 +56,30 @@ from climateeval.data._utils import DataSourceInformation
 from climateeval.exceptions import DownloadError, MissingDataError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from iris.cube import Cube
 
     from climateeval import Variable
+
+
+def _share_horizontal_coordinates() -> Callable[[Cube, Any, str], None]:
+    """Get a load callback that keeps one copy of the 2-D coordinates.
+
+    Iris compares the coordinates of all files to combine them. Lazy coordinates
+    would be read from disk for every comparison, which takes hours for a few
+    hundred monthly files.
+    """
+    shared: dict[str, np.ndarray] = {}
+
+    def callback(cube: Cube, _field: Any, _filename: str) -> None:
+        for name in ("latitude", "longitude"):
+            for coord in cube.coords(name):
+                points = shared.setdefault(name, coord.points)
+                if np.array_equal(points, coord.points):
+                    coord.points = points
+
+    return callback
 
 
 class ORAS5(DataSource):
@@ -147,9 +168,10 @@ class ORAS5(DataSource):
     def _load_native_cube(self, files: list[Path], variable: Variable) -> Cube:
         """Load and CMORize raw ORAS5 files for a 2-D or 3-D variable."""
         raw_name, raw_units = self._RAW_VARIABLE_INFO[variable.var_name]
-        cube = load_cubes([str(file) for file in files]).extract_cube(
-            NameConstraint(var_name=raw_name),
-        )
+        cube = load_cubes(
+            [str(file) for file in files],
+            callback=_share_horizontal_coordinates(),
+        ).extract_cube(NameConstraint(var_name=raw_name))
 
         # Drop the redundant halo cells of the ORCA025 grid so that the data
         # aligns with the grid (mesh) file. The ellipsis leaves any leading
