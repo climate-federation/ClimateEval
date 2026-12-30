@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 
+import numpy as np
 import pandas as pd
 
 from climateeval.report._figures import (
@@ -71,17 +72,17 @@ def test_map_figures_put_model_left_reference_middle_bias_right() -> None:
     fig = build_map_figures(data_df, VARIABLES_DF)["tas"]
     titles = [ann.text for ann in fig.layout.annotations if ann.text]
     assert len(titles) == 3
-    assert "MODEL" in titles[0] and "ERA5" not in titles[0]
-    assert "ERA5" in titles[1] and "MODEL" not in titles[1]
-    assert "MODEL</b> − ERA5" in titles[2]
+    assert "MODEL" in titles[0]
+    assert "ERA5" not in titles[0]
+    assert "ERA5" in titles[1]
+    assert "MODEL" not in titles[1]
+    assert "MODEL</b> \N{MINUS SIGN} ERA5" in titles[2]
     assert "mean +1 K" in titles[2]
 
     # The titles could be swapped without the traces, or the reverse, so
     # check the drawn data by SCREEN POSITION: _map_df puts MODEL exactly
     # 1 K above ERA5.  fig.data is in insertion order, which a column swap
     # does not change, so order the panels by their x-axis domain instead.
-    import numpy as np
-
     def _left_edge(trace: object) -> float:
         axis = getattr(trace, "xaxis", None) or "x"
         return fig.layout[f"xaxis{axis[1:]}"].domain[0]
@@ -89,7 +90,7 @@ def test_map_figures_put_model_left_reference_middle_bias_right() -> None:
     heatmaps = [tr for tr in fig.data if tr.type == "heatmap"]
     assert len(heatmaps) == 3
     panels = [np.asarray(tr.z, dtype=float) for tr in sorted(heatmaps, key=_left_edge)]
-    assert np.allclose(panels[0] - panels[1], 1.0)  # left − middle = model − obs
+    assert np.allclose(panels[0] - panels[1], 1.0)  # left - middle = model - obs
     assert np.allclose(panels[2], 1.0)  # right column is the bias itself
 
 

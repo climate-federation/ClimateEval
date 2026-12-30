@@ -8,7 +8,6 @@ from climateeval import Variable
 from climateeval._config import setup_esmvaltool_config_and_logging
 from climateeval.data import (
     CMIP6Abrupt4xCO2R1I1P1F1,
-    CMIP6DataSourceGenerator,
     CMIP6HistoricalAllMembers,
     CMIP6HistoricalR1I1P1F1,
     CMIP6HistoricalSSP245,
@@ -17,6 +16,8 @@ from climateeval.data import (
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+
+    from climateeval.data import CMIP6DataSourceGenerator
 
 
 class MockDataset:
