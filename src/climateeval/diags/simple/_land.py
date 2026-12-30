@@ -17,7 +17,7 @@ nor in the regridded means. Data without a land fraction is skipped.
 from __future__ import annotations
 
 import warnings
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import dask.array as da
 import ibis
@@ -42,7 +42,6 @@ from climateeval import Coordinate, Variable
 from climateeval._config import setup_esmvaltool_config_and_logging
 from climateeval._utils import get_prepared_cube
 from climateeval._variable import COORDINATES
-from climateeval.diags._utils import DEFAULT_GRID
 from climateeval.diags.simple._base import SimpleDiagnostic
 from climateeval.exceptions import MissingDataError
 
@@ -378,11 +377,15 @@ class LandDiagnostic(SimpleDiagnostic):
 class _LandTotalDiagnostic(LandDiagnostic):
     """Base class of land total diagnostics (output in ``Pg yr-1``)."""
 
-    def _get_variables_table(self, variables: Iterable[Variable]) -> ibis.Table:
+    def _get_variables_table(
+        self,
+        variables: Iterable[Variable],
+        **kwargs: Any,
+    ) -> ibis.Table:
         """Get variables table with the units of the land totals."""
         return (
             super()
-            ._get_variables_table(variables)
+            ._get_variables_table(variables, **kwargs)
             .mutate(units=ibis.literal(_LAND_TOTAL_UNITS))
         )
 
@@ -453,7 +456,7 @@ class _LandSpatialDiagnostic(LandDiagnostic):
         """Preprocess data."""
         with setup_esmvaltool_config_and_logging():
             cube = climate_statistics(cube, "mean", self._period)
-        return land_regrid(cube, DEFAULT_GRID)
+        return land_regrid(cube, self._target_grid)
 
 
 class LandMap(_LandSpatialDiagnostic):

@@ -606,6 +606,29 @@ def test_line_figures_mark_the_reasonable_range(
     assert _guides(VARIABLES_DF) == []
 
 
+def test_timeseries_of_a_column_missing_in_the_variables_table() -> None:
+    """E.g. PrecipitationStatistics: several columns for each variable."""
+    data_df = pd.DataFrame(
+        {
+            "data_id": ["MODEL"] * 3,
+            "data_type": ["to_benchmark"] * 3,
+            "time": pd.date_range("2000-07-01", periods=3, freq="YS-JUL"),
+            "pr_tropics_sdii_ann": [5.0, 6.0, 7.0],
+        },
+    )
+    variables_df = pd.DataFrame(
+        {
+            "id": ["pr_tropics"],
+            "long_name": ["Precipitation"],
+            "units": ["mm day-1"],
+            "reasonable_min": [0.0],
+            "reasonable_max": [20.0],
+        },
+    )
+    figures = build_timeseries_figures(data_df, variables_df)
+    assert list(figures) == ["pr_tropics_sdii_ann"]
+
+
 def test_timeseries_few_time_steps_get_markers() -> None:
     data_df = line_frame(
         "time",

@@ -19,6 +19,9 @@ This will be the first release. It contains everything developed since April
 - Results in a DuckDB database with raw output, metrics, variables and data
   sources of each diagnostic; append mode to collect several models in one
   database (#22).
+- Provenance of every run and its input files in the database, and
+  `climateeval verify` to check that the files have not changed (#83).
+- Separate or clipped time ranges for references, and the `grid` option (#76).
 - Shipped suites organized in three tiers of increasing complexity (#14).
 
 ### Command line
@@ -42,6 +45,9 @@ This will be the first release. It contains everything developed since April
 - Chlorophyll evaluation (#5) and its coupling to physical drivers (#67).
 - Land suite `Tier2_land_monthly`, starting with gross primary production
   (#73).
+- Hadley cell edge, eddy-driven jet latitude, Walker circulation strength,
+  MSU-equivalent temperatures, inversion strength and daily precipitation
+  statistics (#76).
 
 ### Data sources
 
@@ -54,6 +60,9 @@ This will be the first release. It contains everything developed since April
 - CMIP6 generators for multi-member historical and historical + SSP2-4.5
   (#44), and for hist-aer, amip, amip-4xCO2 and the PMIP4 time slices (#45).
 - Local CMOR directories as reference data (#55).
+- Locally staged observations for AMIP-style comparisons, further CMIP6 AMIP
+  and RFMIP experiments, ERA5 shortwave fluxes and sea-level pressure, and the
+  published cloud radiative effect of CERES-EBAF (#76).
 
 ### Report
 
@@ -71,7 +80,8 @@ This will be the first release. It contains everything developed since April
   real CMIP6 ensemble (#58).
 - CMIP6 table of daily variables that are only available in `CFday` (#66).
 - Defects of the ACC, Gulf Stream, Hovmöller, CMORizer, ECS and TEM code found
-  by new unit tests (#70).
+  by new unit tests (#70), and of the CMORizer data sources, the land suite and
+  the report (#85).
 
 ### Packaging
 
