@@ -87,7 +87,8 @@ This will be the first release. It contains everything developed since April
   the report (#85).
 - Ocean depth profiles counted land as water for data on regular grids; the
   `variables` table and the report named the units of the input instead of those
-  of the output; the scoreboard of a single model had reversed colours; and
+  of the output; the scoreboard of a single model had reversed colours;
+  the bars of scalar figures did not start at zero; and
   loading many monthly ORAS5 files took hours.
 
 ### Packaging

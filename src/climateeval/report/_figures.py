@@ -1923,13 +1923,14 @@ def build_bar_figures(
         # Strip long id prefixes for display (keep the model name after last _)
         y_labels = sub["data_id"].tolist()
 
-        # Compute a sensible x-axis padding so text labels are not clipped
+        # The bars start at zero, else their lengths would mislead; pad the
+        # ends with a bar so text labels are not clipped
         x_vals = sub[var_id].tolist()
-        x_range_pad = (
-            (max(x_vals) - min(x_vals)) * 0.15
-            if len(x_vals) > 1
-            else abs(x_vals[0]) * 0.15
-        )
+        x_min, x_max = min(0.0, *x_vals), max(0.0, *x_vals)
+        x_pad = ((x_max - x_min) or 1.0) * 0.15
+        x_range = [x_min - x_pad if x_min < 0 else 0.0, x_max + x_pad]
+        if x_min < 0 and x_max == 0:
+            x_range[1] = 0.0
 
         bars = go.Bar(
             x=x_vals,
@@ -1979,7 +1980,7 @@ def build_bar_figures(
             xaxis={
                 **_AXIS_STYLE,
                 "title": {"text": units or var_id},
-                "range": [min(x_vals) - x_range_pad, max(x_vals) + x_range_pad],
+                "range": x_range,
             },
             # Horizontal bars draw the first category at the bottom; reversed,
             # the benchmarked model (sorted first) ends up on top.
