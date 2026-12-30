@@ -59,6 +59,66 @@ pixi run -e esmvaltool-dev python examples/quickstart/example.py
 pixi shell -e test-py313
 ```
 
+## Containers
+
+`ghcr.io/climate-federation/climateeval` contains ClimateEval and all its
+dependencies from the committed `pixi.lock`, for `linux/amd64`. Use a version
+tag such as `:1.2.3` for reproducible results; `:latest` is the latest release.
+The arguments after the image are those of the `climateeval` command. The image
+contains neither reference data nor credentials, so both have to be mounted.
+
+### Docker
+
+```bash
+docker run --rm --user "$(id -u):$(id -g)" \
+    -v "$PWD:/work" \
+    -v /path/to/model:/model:ro \
+    -v /path/to/references:/references \
+    ghcr.io/climate-federation/climateeval:latest \
+    benchmark /model --name MyModel --data-root /references
+```
+
+The results are written to the current directory, which is mounted as `/work`.
+`--user` makes you the owner of the results; without it, the container runs as
+the unprivileged user `climateeval` (user ID 1000).
+
+- To download missing references (`--download`), mount the credentials as well,
+  e.g. `-v ~/.cdsapirc:/cds/.cdsapirc:ro -e CDSAPI_RC=/cds/.cdsapirc`.
+- To use the interactive report, `climateeval` has to run in the network of the
+  host: `--network host` (Linux only).
+
+### Apptainer (HPC)
+
+```bash
+apptainer pull climateeval.sif docker://ghcr.io/climate-federation/climateeval:latest
+apptainer run --bind /work climateeval.sif \
+    benchmark /work/path/to/model --data-root /work/path/to/references
+```
+
+Apptainer runs the read-only image as yourself, and mounts your home and the
+current directory (depending on the configuration of the system). Bind all other
+file systems you need with `--bind`. Set `APPTAINER_CACHEDIR` and
+`APPTAINER_TMPDIR` to a directory with enough space if the home quota is small.
+
+### Other commands and building the image
+
+`climateeval-entrypoint` runs any command in the environment of the container:
+
+```bash
+docker run --rm -it --entrypoint climateeval-entrypoint IMAGE python
+apptainer exec climateeval.sif climateeval-entrypoint python my_script.py
+```
+
+Build the image from a checkout with
+
+```bash
+docker build --build-arg GIT_COMMIT="$(git rev-parse HEAD)" -t climateeval .
+docker/smoke_test.sh climateeval
+```
+
+`GIT_COMMIT` is available as `CLIMATEEVAL_GIT_COMMIT` in the container, where
+there is no git checkout.
+
 ## Verify the install
 
 ```bash
