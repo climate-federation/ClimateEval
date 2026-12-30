@@ -61,4 +61,6 @@ class TrendMap(SimpleDiagnostic):
             units = cube.units
             cube = linear_trend(cube)
             cube = convert_units(cube, units / Unit("yr"))
-        return cube  # noqa: RET504
+            # Same units in a readable spelling
+            cube.units = f"{units} yr-1"
+        return cube

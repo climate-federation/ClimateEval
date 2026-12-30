@@ -1795,6 +1795,8 @@ def test_finish_legends_assumes_plotly_default_top_margin() -> None:
         ("annual_mean_timeseries", "TimeSeries", "Annual Mean Time Series"),
         ("annual_cycle", "AnnualCycle", "Annual Cycle"),
         ("sea-ice_NH_extent", "TimeSeries", "Sea Ice NH Extent"),
+        ("EddyDrivenJetLatitude", "TimeSeries", "Eddy Driven Jet Latitude"),
+        ("msu_temperature", "TimeSeries", "MSU Temperature"),
         ("", "Hovmoller", "Hovmöller"),
         ("__", "Map", "Map"),
         ("", "Custom", "Custom"),

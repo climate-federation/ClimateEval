@@ -20,7 +20,7 @@ from climateeval.report._figures import (
     _diag_category,
     _diag_display_label,
 )
-from climateeval.report._common import _var_label, _variable_row
+from climateeval.report._common import _prettify_name, _var_label, _variable_row
 from climateeval.report._leaderboard import (
     UNRANKED_NOTE,
     METRIC_INFO,
@@ -172,9 +172,9 @@ def _render_leaderboard_cards(
 ) -> str:
     """Lay out the leaderboard panel: comparison line, scoreboard, ranking, table."""
     legend = (
-        "<div class='lb-legend'><span>worse than median</span>"
+        "<div class='lb-legend'><span>worse</span>"
         "<span class='lb-legend-scale' aria-hidden='true'></span>"
-        "<span>better than median</span></div>"
+        "<span>better</span></div>"
     )
     relative_label, relative_text = SCORE_INFO["relative"]
     overall_label, overall_text = SCORE_INFO["overall"]
@@ -304,8 +304,7 @@ def _css_gradient(colorscale: str) -> str:
 
 
 def _stem_to_label(stem: str) -> str:
-    s = re.sub(r"([a-zA-Z])(\d)", r"\1 \2", stem)
-    return s.replace("_", " ").replace("-", " ").title()
+    return _prettify_name(re.sub(r"(?i)\b(tier)(\d)", r"\1 \2", stem))
 
 
 def _var_title(vid: str, long_name: str, units: str) -> tuple[str, str]:

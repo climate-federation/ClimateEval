@@ -85,6 +85,9 @@ This will be the first release. It contains everything developed since April
 - Defects of the ACC, Gulf Stream, Hovmöller, CMORizer, ECS and TEM code found
   by new unit tests (#70), and of the CMORizer data sources, the land suite and
   the report (#85).
+- Ocean depth profiles counted land as water for data on regular grids; the
+  `variables` table and the report named the units of the input instead of those
+  of the output; the scoreboard of a single model had reversed colours.
 
 ### Packaging
 

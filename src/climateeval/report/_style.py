@@ -818,7 +818,7 @@ table.lb tr.is-ref td { color: var(--muted); }
 _JS = r"""
 var _rendered = {};
 var _inflight = {};  // server-mode figure fetches not yet drawn
-var _PLOT_CONFIG = {responsive:true, displayModeBar:true, displaylogo:false};
+var _PLOT_CONFIG = {responsive:true, displayModeBar:'hover', displaylogo:false};
 
 // ---------------------------------------------------------------------------
 // Theme: "auto" follows the system, "light"/"dark" are explicit. The choice is

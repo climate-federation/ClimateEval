@@ -120,6 +120,7 @@ class SimpleDiagnostic(Diagnostic):
 
         self._reference_data: dict[Variable, DataSource] = {}
         self._reference_timeranges: dict[Variable, str] = {}
+        self._table_units: dict[Variable, str] = {}
         for variable, diag_input_data in variables_and_data.items():
             if diag_input_data.reference is not None:
                 self._reference_data[variable] = diag_input_data.reference()
@@ -279,6 +280,7 @@ class SimpleDiagnostic(Diagnostic):
         variables_table = self._get_variables_table(
             self._variables,
             reference_timeranges=self._reference_timeranges,
+            output_units=self._table_units,
         )
         all_data_source_information = (
             [data_information]
@@ -658,6 +660,7 @@ class SimpleDiagnostic(Diagnostic):
     def _safely_preprocess(self, cube: Cube, variable: Variable) -> Cube:
         """Safely preprocess cube."""
         cube = self._preprocess(cube, variable)
+        self._table_units[variable] = str(cube.units)
         return check_coordinates(cube, self._final_coordinates)
 
     def _sort_raw_output_columns(self, raw_output_table: ibis.Table) -> ibis.Table:

@@ -19,6 +19,7 @@ from climateeval.report._common import (
     _get_ref_dataset,
     _get_ref_datasets,
     _sort_datasets,
+    _prettify_name,
     _var_label,
     _variable_row,
     _weighted_mean,
@@ -1515,7 +1516,7 @@ def build_depth_profile_figures(
                 cols=1,
                 shared_xaxes=False,
                 shared_yaxes=True,
-                vertical_spacing=0.08,
+                vertical_spacing=0.2,  # both panels have their own x axis title
                 row_heights=[0.65, 0.35],
                 subplot_titles=("", f"Bias (dataset − {ref_dataset})"),
             )
@@ -2444,7 +2445,7 @@ def build_qbo_figures(
             specs=specs,
             column_widths=[0.80, 0.20],
             row_heights=row_heights,
-            vertical_spacing=0.05,
+            vertical_spacing=0.08,
             horizontal_spacing=0.04,
         )
 
@@ -2488,7 +2489,8 @@ def build_qbo_figures(
                 col=1,
             )
             fig.update_xaxes(
-                title_text="" if row_i < n_ds else "Date",
+                # The time axis is shared: label it once, below the last panel
+                showticklabels=row_i == n_ds,
                 **_AXIS_STYLE,
                 row=row_i,
                 col=1,
@@ -2691,10 +2693,7 @@ def _diag_display_label(diag_name: str, dtype: str = "") -> str:
     key = diag_name.lower()
     if key in _DIAG_NAME_LABELS:
         return _DIAG_NAME_LABELS[key]
-    pretty = diag_name.replace("_", " ").replace("-", " ").strip()
-    if not pretty:
-        return _DIAG_LABELS.get(dtype, dtype)
-    return " ".join(w if w.isupper() else w.capitalize() for w in pretty.split())
+    return _prettify_name(diag_name) or _DIAG_LABELS.get(dtype, dtype)
 
 
 _DIAG_LABELS = {

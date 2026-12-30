@@ -740,14 +740,6 @@ def test_scoreboard_single_dataset_with_zero_metric_keeps_a_colour_range() -> No
     assert (fig.data[0].zmin, fig.data[0].zmax) == (0, 1e-6)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "single-dataset scoreboard plots the raw metric on the unreversed RdBu "
-        "scale: the lowest (best) value is red, the highest blue, while the "
-        "title says 'blue = lower = better'"
-    ),
-)
 def test_scoreboard_single_dataset_colours_lower_metric_blue() -> None:
     table = metrics_table([("A", "x", 1.0), ("A", "y", 10.0)])
 

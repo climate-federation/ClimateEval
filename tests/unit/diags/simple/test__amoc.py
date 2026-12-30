@@ -115,3 +115,6 @@ def test_get_output_from_streamfunction(diagnostic: AMOCTimeSeries) -> None:
     assert raw["data_type"].tolist() == ["to_benchmark"] * 2
     assert raw["time"].dt.year.tolist() == [2000, 2001]
     np.testing.assert_allclose(raw["amoc"], [17.0, 15.0])
+    # the table names the units of the output, not those of the input
+    assert output.variables is not None
+    assert output.variables.to_pandas()["units"].tolist() == ["Tg s-1"]

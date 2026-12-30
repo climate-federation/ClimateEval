@@ -86,3 +86,24 @@ def test__safely_preprocess(
     # Levels within the input depth range are filled, the others masked
     assert not np.ma.is_masked(cube.data[1:6])
     assert np.ma.is_masked(cube.data[-1])
+
+
+def test_land_does_not_count_as_water(
+    diagnostic: DepthProfile,
+    cube_depth: Cube,
+    variable_thetao: Variable,
+) -> None:
+    """The points on land are left out, whatever value is below the mask."""
+    water = np.full(cube_depth.shape, 20.0)
+    land = np.zeros(cube_depth.shape, dtype=bool)
+    lon_dim = cube_depth.coord_dims("longitude")[0]
+    lon = cube_depth.coord("longitude").points
+    index: list[slice | np.ndarray] = [slice(None)] * cube_depth.ndim
+    index[lon_dim] = lon == lon[np.abs(lon - 100.0).argmin()]
+    land[tuple(index)] = True
+    water[land] = 0.0
+    cube_depth.data = np.ma.masked_array(water, mask=land)
+
+    cube = diagnostic._safely_preprocess(cube_depth, variable_thetao)
+
+    np.testing.assert_allclose(cube.data[1:6], 20.0)
