@@ -186,11 +186,15 @@ def _infer_model_name(model: Path) -> str | None:
 
 def _full_user_name() -> str:
     """Return the user's full name (GECOS field), falling back to the login."""
-    login = getpass.getuser()
-    if pwd is not None:
-        full_name = pwd.getpwuid(os.getuid()).pw_gecos.split(",")[0].strip()
-        if full_name:
-            return full_name
+    try:
+        login = getpass.getuser()
+        if pwd is not None:
+            full_name = pwd.getpwuid(os.getuid()).pw_gecos.split(",")[0].strip()
+            if full_name:
+                return full_name
+    except (KeyError, OSError):
+        # In a container, the user ID may not have an entry in the user database
+        return os.environ.get("USER", "")
     return login
 
 

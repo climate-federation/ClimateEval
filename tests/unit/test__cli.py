@@ -16,7 +16,7 @@ import pytest
 from loguru import logger
 
 from climateeval import _cli
-from climateeval._cli import _infer_model_name, main
+from climateeval._cli import _full_user_name, _infer_model_name, main
 from tests.unit.test__check import _make_cube, _save, _suite
 
 if TYPE_CHECKING:
@@ -1144,3 +1144,12 @@ def test_report_missing_database_among_several(tmp_path: Path, database: Path) -
     missing = tmp_path / "nope.ddb"
     with pytest.raises(SystemExit, match=f"Database not found: {missing}"):
         main(["report", str(database), str(missing)])
+
+
+def test_full_user_name_of_unknown_user(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Containers can run with a user ID that has no name."""
+    for name in ("LOGNAME", "USER", "LNAME", "USERNAME"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("os.getuid", lambda: 2**31 - 2)
+
+    assert _full_user_name() == ""
