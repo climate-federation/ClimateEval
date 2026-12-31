@@ -461,24 +461,36 @@ def test_clear_sky_longwave_feedback_recovers_a_prescribed_slope() -> None:
     assert row["clear_sky_lw_feedback"] == pytest.approx(2.2, abs=0.01)
 
 
+def _column_per_kelvin() -> float:
+    """Get d<h>/dT (MJ m-2 K-1) of a dry isothermal column of two levels.
+
+    The hydrostatic height of the upper level (at half the pressure of the
+    lower one) is ``R_d T ln(2) / g``, which adds ``R_d ln(2) T`` to its moist
+    static energy ``c_p T``, i.e. half of that to the mean of the two levels.
+    """
+    return (
+        (
+            _physics.SPECIFIC_HEAT_DRY_AIR
+            + 0.5 * _physics.GAS_CONSTANT_DRY_AIR * np.log(2.0)
+        )
+        * (PRESSURE_LEVELS[0] - PRESSURE_LEVELS[1])
+        / _physics.GRAVITY
+        / 1.0e6
+    )
+
+
 def _precip_buoyancy_cubes(slope: float, *, n_years: int = 6) -> CubeList:
     """Cubes whose tropical P'-on-column-MSE' slope is ``slope``.
 
-    The column is isothermal and dry, so its moist static energy is
-    ``c_p ta`` and the column integral is ``c_p ta dp / g``. Precipitation
+    The column is isothermal and dry (see :func:`_column_per_kelvin`). It has
+    no geopotential height, which the diagnostic does not need. Precipitation
     follows the column anomaly with the requested slope inside 35S-35N and
     with the opposite sign poleward of 45 degrees, so a diagnostic that
     pooled the whole globe would not recover it.
     """
     rng = np.random.default_rng(5)
     temperature_anomaly = rng.normal(0.0, 1.0, n_years * 12)
-    # d<h>/dT for a dry isothermal column, in MJ m-2 K-1
-    column_per_kelvin = (
-        _physics.SPECIFIC_HEAT_DRY_AIR
-        * (PRESSURE_LEVELS[0] - PRESSURE_LEVELS[1])
-        / _physics.GRAVITY
-        / 1.0e6
-    )
+    column_per_kelvin = _column_per_kelvin()
 
     def temperature(
         n_time: int,
@@ -517,7 +529,6 @@ def _precip_buoyancy_cubes(slope: float, *, n_years: int = 6) -> CubeList:
     return CubeList(
         [
             _monthly_profile_cube("ta", "K", temperature, n_years=n_years),
-            _monthly_profile_cube("zg", "m", zeros, n_years=n_years),
             _monthly_profile_cube("hus", "1", zeros, n_years=n_years),
             _monthly_cube("pr", "kg m-2 s-1", precipitation, n_years=n_years),
         ],
@@ -674,43 +685,176 @@ def test_precipitation_buoyancy_reads_gpcp_and_era5(
         ("GPCP", "pr", OBSERVATION_TIMERANGE),
         ("ERA5Monthly", "ta", OBSERVATION_TIMERANGE),
         ("ERA5Monthly", "hus", OBSERVATION_TIMERANGE),
-        ("ERA5Monthly", "zg", OBSERVATION_TIMERANGE),
     ]
 
 
-def test_precipitation_buoyancy_without_observed_geopotential_height(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The hydrostatic height of the observed profiles replaces a missing zg.
+def _on_pressure_levels(
+    cube: Cube,
+    pressure: np.ndarray,
+    weights: np.ndarray,
+) -> Cube:
+    """Get a profile cube on other levels, scaling its anomaly on each level."""
+    data = cube.data[:, :1].astype(float)
+    mean = data.mean()
+    plev = DimCoord(pressure, standard_name="air_pressure", units="Pa")
+    new_cube = Cube(
+        (mean + (data - mean) * weights[None, :, None, None]).astype(np.float32),
+        var_name=cube.var_name,
+        units=cube.units,
+    )
+    new_cube.add_dim_coord(plev, 1)
+    for name, dim in (("time", 0), ("latitude", 2), ("longitude", 3)):
+        new_cube.add_dim_coord(cube.coord(name).copy(), dim)
+    return new_cube
 
-    The synthetic column is isothermal and dry, so the hydrostatic height of
-    its upper level (at half the pressure of the lower one) is
-    ``R_d T ln(2) / g``. This adds ``R_d ln(2) T`` to the moist static energy
-    of the upper level, i.e. half of that to the mean of the two levels the
-    column integral is built from: the column anomaly per kelvin grows by the
-    factor ``1 + R_d ln(2) / (2 c_p)`` and the slope shrinks by it.
-    """
-    _serve_observations(monkeypatch, _precip_buoyancy_cubes(0.6), missing=("zg",))
+
+#: Levels of a column that is warmer at the bottom than at the top
+PLEV = np.array([100000.0, 85000.0, 50000.0, 20000.0, 1000.0])
+WEIGHTS = np.array([1.0, 0.8, 0.3, 0.05, 0.0])
+
+
+def _bottom_heavy_cubes(
+    slope: float,
+    *,
+    pressure: np.ndarray = PLEV,
+    weights: np.ndarray = WEIGHTS,
+    n_years: int = 6,
+) -> CubeList:
+    """Cubes with a temperature anomaly that decreases with height."""
+    return CubeList(
+        [
+            _on_pressure_levels(cube, pressure, weights) if cube.ndim == 4 else cube
+            for cube in _precip_buoyancy_cubes(slope, n_years=n_years)
+        ],
+    )
+
+
+def _buoyancy_slopes(
+    model: CubeList,
+    observations: CubeList | None = None,
+    monkeypatch: pytest.MonkeyPatch | None = None,
+    *,
+    timerange: str = OBSERVATION_TIMERANGE,
+) -> tuple[float, float]:
+    """Get the slope of a model and of the observations."""
+    if monkeypatch is not None and observations is not None:
+        _serve_observations(monkeypatch, observations)
     diag = PrecipitationBuoyancy(
         "precipitation_buoyancy",
         fail_on_missing_data=True,
         download_missing_data=False,
-        observation_timerange=OBSERVATION_TIMERANGE,
+        use_observations=observations is not None,
+        observation_timerange=timerange,
+    )
+    row = _row(diag.get_output({"historical": model}, _info("historical")))
+    return row["precip_buoyancy_slope"], row["precip_buoyancy_slope_obs"]
+
+
+def test_precipitation_buoyancy_weights_levels_by_their_own_pressure() -> None:
+    """The levels of CMIP6 and ERA5 data start at the bottom of the column."""
+    anomaly = WEIGHTS * _physics.SPECIFIC_HEAT_DRY_AIR
+    height = _physics.hydrostatic_height(WEIGHTS, np.zeros(PLEV.size), PLEV)
+    mse = anomaly + _physics.GRAVITY * height
+    column = -np.trapezoid(mse, PLEV) / _physics.GRAVITY / 1.0e6  # MJ m-2 K-1
+
+    expected = 0.4 * _column_per_kelvin() / column
+    bottom_up, _ = _buoyancy_slopes(_bottom_heavy_cubes(0.4))
+    top_down, _ = _buoyancy_slopes(
+        _bottom_heavy_cubes(0.4, pressure=PLEV[::-1], weights=WEIGHTS[::-1]),
     )
 
-    row = _row(
-        diag.get_output(
-            {"historical": _precip_buoyancy_cubes(0.4)},
-            _info("historical"),
+    assert bottom_up == pytest.approx(expected, rel=1e-3)
+    assert top_down == pytest.approx(expected, rel=1e-3)
+
+
+@pytest.mark.parametrize(
+    ("pressure", "weights"),
+    [
+        # rounding error in the levels of the model (ACCESS-CM2)
+        (PLEV * (1.0 + 1.0e-13), WEIGHTS),
+        # levels above the top of the observations (ICON-ESM-LR), and one in
+        # between, for which the observations are interpolated
+        (
+            np.array([100000.0, 85000.0, 67500.0, 50000.0, 20000.0, 1000.0, 5.0]),
+            np.array([1.0, 0.8, 0.55, 0.3, 0.05, 0.0, 0.0]),
         ),
+    ],
+)
+def test_precipitation_buoyancy_model_levels_missing_in_observations(
+    monkeypatch: pytest.MonkeyPatch,
+    pressure: np.ndarray,
+    weights: np.ndarray,
+) -> None:
+    model, observed = _buoyancy_slopes(
+        _bottom_heavy_cubes(0.4, pressure=pressure, weights=weights),
+        _bottom_heavy_cubes(0.4),
+        monkeypatch,
     )
 
-    factor = 1.0 + _physics.GAS_CONSTANT_DRY_AIR * np.log(2.0) / (
-        2.0 * _physics.SPECIFIC_HEAT_DRY_AIR
+    assert np.isfinite(model)
+    assert observed == pytest.approx(model, rel=1e-2)
+
+
+@pytest.mark.parametrize("empty", ["model", "observations"])
+def test_precipitation_buoyancy_ignores_levels_without_data(
+    monkeypatch: pytest.MonkeyPatch,
+    empty: str,
+) -> None:
+    """Some models have no data at all on the uppermost levels (GFDL-CM4)."""
+    cubes = {
+        "model": _bottom_heavy_cubes(0.4),
+        "observations": _bottom_heavy_cubes(0.4),
+    }
+    for cube in cubes[empty]:
+        if cube.ndim == 4:
+            cube.data[:, -1] = np.nan
+
+    model, observed = _buoyancy_slopes(
+        cubes["model"],
+        cubes["observations"],
+        monkeypatch,
     )
-    assert factor == pytest.approx(1.099, abs=1e-3)
-    assert row["precip_buoyancy_slope"] == pytest.approx(0.4, rel=1e-3)
-    assert row["precip_buoyancy_slope_obs"] == pytest.approx(0.6 / factor, rel=1e-3)
+
+    assert np.isfinite(model)
+    assert observed == pytest.approx(model, rel=1e-3)
+
+
+def test_precipitation_buoyancy_uses_the_period_of_the_observations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A longer model run is only used where there are observations."""
+    model = _precip_buoyancy_cubes(0.4, n_years=10)
+    precipitation = model.extract_cube(NameConstraint(var_name="pr"))
+    precipitation.data[6 * 12 :] = 0.0
+
+    slope, observed = _buoyancy_slopes(
+        model,
+        _precip_buoyancy_cubes(0.6),
+        monkeypatch,
+    )
+
+    assert slope == pytest.approx(0.4, rel=1e-3)
+    assert observed == pytest.approx(0.6, rel=1e-3)
+
+
+def test_precipitation_buoyancy_outside_the_period_of_the_observations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without common months there is a slope of the model, but no reference."""
+    model = _precip_buoyancy_cubes(0.4)
+    for cube in model:
+        time = cube.coord("time")
+        time.points = time.points + 360.0 * 100
+        time.bounds = None
+
+    slope, observed = _buoyancy_slopes(
+        model,
+        _precip_buoyancy_cubes(0.6),
+        monkeypatch,
+    )
+
+    assert slope == pytest.approx(0.4, rel=1e-3)
+    assert np.isnan(observed)
 
 
 def test_precipitation_buoyancy_unobtainable_observations(
