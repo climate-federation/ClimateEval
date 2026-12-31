@@ -6,11 +6,13 @@ import urllib.error
 import urllib.request
 import webbrowser
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import ibis
+import pandas as pd
 import plotly
 import pytest
 
@@ -331,7 +333,7 @@ def test_get_figure_json_builds_a_diagnostic_once(
     figure = json.loads(first)
     assert {trace["name"] for trace in figure["data"]} >= {MODEL}
     assert builder_calls == {"AnnualCycle": 1}
-    assert list(loaded["fig_cache"]) == [("tier0", "annual_cycle", "tas")]
+    assert list(loaded["fig_cache"]) == [("tier0", "annual_cycle", "tas", False)]
 
     assert _server._get_figure_json("tier0", "annual_cycle", "tas") is first
     assert builder_calls == {"AnnualCycle": 1}
@@ -378,7 +380,7 @@ def test_histogram_figure_is_keyed_by_the_binned_variable(
     loaded: dict[str, Any],
 ) -> None:
     assert _server._get_figure_json("tier0", "histogram", "tas") is not None
-    assert list(loaded["fig_cache"]) == [("tier0", "histogram", "tas")]
+    assert list(loaded["fig_cache"]) == [("tier0", "histogram", "tas", False)]
 
 
 def test_prebuild_all_figures_builds_only_what_is_missing(
@@ -391,14 +393,119 @@ def test_prebuild_all_figures_builds_only_what_is_missing(
 
     _server._prebuild_all_figures()
 
-    # map was built already; annual_cycle and all_nan are both AnnualCycle
-    assert builder_calls == {"Map": 1, "AnnualCycle": 2, "Histogram": 1}
+    # map was built already, and all_nan has no variable with data
+    assert builder_calls == {"Map": 1, "AnnualCycle": 1, "Histogram": 1}
     assert set(loaded["fig_cache"]) == {
-        ("tier0", "map", "tas"),
-        ("tier0", "annual_cycle", "tas"),
-        ("tier0", "histogram", "tas"),
+        ("tier0", "map", "tas", False),
+        ("tier0", "annual_cycle", "tas", False),
+        ("tier0", "histogram", "tas", False),
     }
     assert "[server] figure cache warm." in capsys.readouterr().out
+
+
+@pytest.fixture
+def many_datasets(state: dict[str, Any], tmp_path: Path) -> list[str]:
+    """Load maps of two variables with more datasets than are shown at first."""
+    names = [f"CMIP6_other-{i:02d}" for i in range(_server._MAX_OTHER_ROWS + 3)]
+    datasets = [(MODEL, "to_benchmark"), (REFERENCE, "reference")]
+    datasets += [(name, "other") for name in names]
+    raw = pd.DataFrame(
+        [
+            {
+                "data_id": dataset,
+                "data_type": dtype,
+                "latitude": lat,
+                "longitude": lon,
+                "tas": 280.0 + i + lat,
+                "pr": 1.0 + i,
+            }
+            for i, (dataset, dtype) in enumerate(datasets)
+            for lat in (-45.0, 45.0)
+            for lon in (90.0, 270.0)
+        ],
+    )
+    db_path = write_database(tmp_path / "many.ddb", {"map": {"raw_output": raw}})
+    _server._load_state([db_path], "", "", "")
+    return names
+
+
+def _drawn(figure: bytes | None) -> set[str]:
+    assert figure is not None
+    return {trace.get("name") for trace in json.loads(figure)["data"]}
+
+
+def test_only_the_requested_variable_is_built(
+    many_datasets: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    built: list[list[str]] = []
+    builder = _server._FIGURE_BUILDERS["Map"]
+
+    def record(data_df: pd.DataFrame, *args: Any) -> Any:
+        built.append(_server.get_var_cols(data_df))
+        return builder(data_df, *args)
+
+    monkeypatch.setitem(_server._FIGURE_BUILDERS, "Map", record)
+
+    assert _server._get_figure_json("tier0", "map", "pr") is not None
+    assert built == [["pr"]]
+
+
+def test_other_datasets_are_drawn_on_demand(many_datasets: list[str]) -> None:
+    shown = many_datasets[: _server._MAX_OTHER_ROWS]
+    hidden = many_datasets[_server._MAX_OTHER_ROWS :]
+
+    figure = _server._get_figure_json("tier0", "map", "tas")
+    assert _drawn(figure) >= {MODEL, REFERENCE, *shown}
+    assert not _drawn(figure) & set(hidden)
+    assert json.loads(figure or b"")["layout"]["meta"]["hiddenDatasets"] == len(hidden)
+
+    figure = _server._get_figure_json("tier0", "map", "tas", all_datasets=True)
+    assert _drawn(figure) >= {MODEL, REFERENCE, *many_datasets}
+    assert "hiddenDatasets" not in json.loads(figure or b"")["layout"]["meta"]
+
+
+def test_simultaneous_requests_build_a_figure_once(
+    loaded: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: Counter[str] = Counter()
+    started, finish = threading.Event(), threading.Event()
+    builder = _server._FIGURE_BUILDERS["Map"]
+
+    def slow(*args: Any) -> Any:
+        calls["Map"] += 1
+        started.set()
+        assert finish.wait(JOIN_TIMEOUT)
+        return builder(*args)
+
+    monkeypatch.setitem(_server._FIGURE_BUILDERS, "Map", slow)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(_server._get_figure_json, "tier0", "map", "tas")
+        assert started.wait(JOIN_TIMEOUT)
+        second = pool.submit(_server._get_figure_json, "tier0", "map", "tas")
+        # figures of other diagnostics do not have to wait
+        assert _server._get_figure_json("tier0", "annual_cycle", "tas") is not None
+        assert not first.done()
+        finish.set()
+        assert first.result(JOIN_TIMEOUT) is second.result(JOIN_TIMEOUT)
+
+    assert calls == {"Map": 1}
+
+
+def test_prebuild_waits_while_a_request_is_answered(
+    loaded: dict[str, Any],
+    builder_calls: Counter[str],
+) -> None:
+    thread = threading.Thread(target=_server._prebuild_all_figures)
+    with _server._answering():
+        thread.start()
+        thread.join(0.2)
+        assert thread.is_alive()
+        assert not builder_calls
+    thread.join(JOIN_TIMEOUT)
+    assert not thread.is_alive()
+    assert builder_calls["Map"] == 1
 
 
 # ---------------------------------------------------------------------------
@@ -518,7 +625,7 @@ def test_figure_endpoint_serves_cached_figure_without_rebuilding(
 ) -> None:
     # serve() pre-built every diagnostic once in the background:
     # map, and the two AnnualCycle diagnostics annual_cycle and all_nan
-    assert served.builder_calls == {"Map": 1, "AnnualCycle": 2}
+    assert served.builder_calls == {"Map": 1, "AnnualCycle": 1}
 
     first = _get(f"{served.url}/api/figure/tier0/map/tas")
     second = _get(f"{served.url}/api/figure/tier0/map/tas")
@@ -532,7 +639,7 @@ def test_figure_endpoint_serves_cached_figure_without_rebuilding(
     assert second.body == first.body
     assert cycle.status == 200
     assert cycle.body != first.body
-    assert served.builder_calls == {"Map": 1, "AnnualCycle": 2}
+    assert served.builder_calls == {"Map": 1, "AnnualCycle": 1}
 
 
 @pytest.mark.parametrize(
@@ -715,5 +822,5 @@ def test_serve_opens_browser_and_stops_on_keyboard_interrupt(
     assert f"Serving at http://{HOST}:0" in out
     assert "Stopped." in out
     # the background pre-build ran to completion
-    assert builder_calls == {"Map": 1, "AnnualCycle": 2, "Histogram": 1}
+    assert builder_calls == {"Map": 1, "AnnualCycle": 1, "Histogram": 1}
     assert set(threading.enumerate()) == threads_before

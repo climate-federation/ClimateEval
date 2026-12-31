@@ -54,7 +54,7 @@ The server exposes:
 |---|---|
 | `GET /` | HTML shell (sidebar + empty panels). |
 | `GET /api/structure` | Tier / diagnostic / variable metadata. |
-| `GET /api/figure/<tier>/<diag>/<var>` | Plotly figure JSON (built lazily and cached). |
+| `GET /api/figure/<tier>/<diag>/<var>` | Plotly figure JSON (built lazily and cached). Maps, zonal profiles and Hovmöller diagrams contain the benchmarked model, the references and the first 10 other datasets; add `?datasets=all` for all of them (the page has a button for it). |
 | `GET /api/leaderboard` | Scoreboard heatmap + summary table. |
 | `GET /plotly.js` | Bundled Plotly.js (so the page works offline). |
 
