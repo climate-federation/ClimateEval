@@ -76,6 +76,8 @@ This will be the first release. It contains everything developed since April
 - Model-first map layout, named references and a map sheet for papers (#56,
   #57).
 - Redesign with dark mode and leaderboard fixes (#65).
+- The server builds only the requested figure, and draws the first 10 comparison
+  datasets of maps, zonal profiles and Hovmöller diagrams until all are requested.
 
 ### Fixed
 

@@ -10,12 +10,16 @@ API endpoints
 GET /                                   HTML shell (sidebar + empty panels).
 GET /api/structure                      Tier / diagnostic / variable metadata (JSON).
 GET /api/figure/<tier>/<diag>/<var>     Plotly figure for one variable (JSON).
+                                        Figures with one row per dataset show
+                                        the first "other" datasets only, unless
+                                        "?datasets=all" is added.
 GET /api/leaderboard                    Scoreboard + summary table (JSON).
 GET /plotly.js                          Bundled Plotly.js for offline use.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sys
 import threading
@@ -23,12 +27,12 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from socketserver import ThreadingMixIn
-from typing import Any
-from urllib.parse import urlparse
+from typing import TYPE_CHECKING, Any
+from urllib.parse import parse_qs, urlparse
 
 import pandas as pd
 
-from climateeval.report._common import _var_label
+from climateeval.report._common import _get_ref_datasets, _var_label
 from climateeval.report._db import (
     detect_diag_type,
     get_var_cols,
@@ -46,6 +50,9 @@ from climateeval.report._leaderboard import (
     dataset_roles,
 )
 
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
 # ---------------------------------------------------------------------------
 # Global server state (populated once by _load_state before server starts)
 # ---------------------------------------------------------------------------
@@ -53,11 +60,23 @@ from climateeval.report._leaderboard import (
 _STATE: dict[str, Any] = {
     "tiers": [],  # list[dict]  – see _load_state()
     "all_metrics": {},  # {tier_label: {diag_name: metrics_df}}
-    "fig_cache": {},  # {(tier_id, diag_name, var_id): bytes}
+    "fig_cache": {},  # {(tier_id, diag_name, var_id, all_datasets): bytes}
     "html_shell": "",  # pre-rendered HTML shell served at GET /
     "lb_json": b"{}",  # pre-built leaderboard JSON bytes
 }
 _fig_cache_lock = threading.Lock()
+_build_locks: dict[tuple[str, str, str, bool], threading.Lock] = {}
+
+# Figure requests that are being answered; `_idle` is set when there are none
+_requests_lock = threading.Lock()
+_n_requests = 0
+_idle = threading.Event()
+_idle.set()
+
+# Figures with one row (or more) per dataset get slow with many of them, so only
+# the first "other" datasets are drawn until the user asks for all of them.
+_ONE_ROW_PER_DATASET = ("Map", "ZonalProfile", "Hovmoller")
+_MAX_OTHER_ROWS = 10
 
 
 # ---------------------------------------------------------------------------
@@ -125,64 +144,170 @@ def _load_state(
 
 
 # ---------------------------------------------------------------------------
-# Figure building (lazy, cached per (tier_id, diag_name))
+# Figure building (lazy, cached per (tier_id, diag_name, var_id, all_datasets))
 # ---------------------------------------------------------------------------
 
 
-def _build_diag_figures(tier_id: str, diag_name: str) -> None:
-    """Build and cache all figures for one (tier, diagnostic) pair."""
+def _get_tables(tier_id: str, diag_name: str) -> tuple[dict[str, pd.DataFrame], str]:
+    """Return the tables of a diagnostic and its figure type (empty if unknown)."""
     tier = next((t for t in _STATE["tiers"] if t["id"] == tier_id), None)
     if tier is None:
-        return
-    tables = tier["db_data"].get(diag_name)
-    if tables is None or "raw_output" not in tables:
-        return
-    data_df: pd.DataFrame = tables["raw_output"]
-    variables_df: pd.DataFrame = tables.get("variables", pd.DataFrame())
-    metrics_df: pd.DataFrame = tables.get("metrics", pd.DataFrame())
-    dtype = tier["diag_types"].get(diag_name, "Unknown")
+        return {}, ""
+    tables = tier["db_data"].get(diag_name) or {}
+    return tables, tier["diag_types"].get(diag_name, "Unknown")
+
+
+def _get_plotted_variables(data_df: pd.DataFrame, dtype: str) -> list[str]:
+    """Return the variables that have a figure of their own."""
+    var_ids = get_var_cols(data_df)
+    if dtype == "Histogram":
+        # the density columns are the y-values of the binned variables
+        return [var_id for var_id in var_ids if not var_id.startswith("density_")]
+    return var_ids
+
+
+def _get_variable_data(data_df: pd.DataFrame, var_id: str) -> pd.DataFrame:
+    """Return the coordinates and the column(s) of one variable."""
+    others = set(get_var_cols(data_df)) - {var_id, f"density_{var_id}"}
+    return data_df[[col for col in data_df.columns if col not in others]]
+
+
+def _first_datasets(
+    data_df: pd.DataFrame,
+    metrics_df: pd.DataFrame,
+    var_id: str,
+) -> tuple[pd.DataFrame, int]:
+    """Keep all but the "other" datasets beyond the first ones.
+
+    Returns the data and the number of datasets that were left out.
+    """
+    with_data = data_df[data_df[var_id].notna()]
+    refs = _get_ref_datasets(data_df, metrics_df)
+    others = [
+        dataset
+        for dataset in with_data.loc[with_data["data_type"] == "other", "data_id"]
+        .unique()
+        .tolist()
+        if dataset not in refs
+    ]
+    hidden = others[_MAX_OTHER_ROWS:]
+    if not hidden:
+        return data_df, 0
+    return data_df[~data_df["data_id"].isin(hidden)], len(hidden)
+
+
+def _build_figure_json(
+    tier_id: str,
+    diag_name: str,
+    var_id: str,
+    *,
+    all_datasets: bool,
+) -> bytes | None:
+    """Build the Plotly figure JSON of one variable."""
+    tables, dtype = _get_tables(tier_id, diag_name)
+    data_df = tables.get("raw_output")
     builder = _FIGURE_BUILDERS.get(dtype)
-    if builder is None or data_df.empty:
-        return
+    if (
+        builder is None
+        or data_df is None
+        or data_df.empty
+        or var_id not in _get_plotted_variables(data_df, dtype)
+    ):
+        return None
+    metrics_df: pd.DataFrame = tables.get("metrics", pd.DataFrame())
     try:
-        figures = builder(data_df, variables_df, metrics_df)
+        data_df = _get_variable_data(data_df, var_id)
+        n_hidden = 0
+        if dtype in _ONE_ROW_PER_DATASET and not all_datasets:
+            data_df, n_hidden = _first_datasets(data_df, metrics_df, var_id)
+        figure = builder(
+            data_df,
+            tables.get("variables", pd.DataFrame()),
+            metrics_df,
+        ).get(var_id)
     except Exception as exc:
         print(
             f"[warn] figure build failed for {tier_id}/{diag_name}: {exc}",
             file=sys.stderr,
         )
-        return
-    with _fig_cache_lock:
-        for vid, fig in figures.items():
-            _STATE["fig_cache"].setdefault(
-                (tier_id, diag_name, vid), fig.to_json().encode()
-            )
+        return None
+    if figure is None:
+        return None
+    if n_hidden:
+        # The page offers to load the figure with all datasets
+        figure.layout.meta = {**(figure.layout.meta or {}), "hiddenDatasets": n_hidden}
+    return figure.to_json().encode()
 
 
-def _get_figure_json(tier_id: str, diag_name: str, var_id: str) -> bytes | None:
-    """Return Plotly figure JSON bytes for one variable (builds + caches all vars on first call)."""
-    cache_key = (tier_id, diag_name, var_id)
+def _get_figure_json(
+    tier_id: str,
+    diag_name: str,
+    var_id: str,
+    *,
+    all_datasets: bool = False,
+) -> bytes | None:
+    """Return the Plotly figure JSON of one variable (built on the first call).
+
+    Threads that ask for the same figure at the same time wait for one of them
+    to build it; figures of other variables are not blocked.
+    """
+    key = (tier_id, diag_name, var_id, all_datasets)
     with _fig_cache_lock:
-        cached = _STATE["fig_cache"].get(cache_key)
+        cached = _STATE["fig_cache"].get(key)
+        build_lock = _build_locks.setdefault(key, threading.Lock())
     if cached is not None:
         return cached
-    _build_diag_figures(tier_id, diag_name)
-    with _fig_cache_lock:
-        return _STATE["fig_cache"].get(cache_key)
+    with build_lock:
+        with _fig_cache_lock:
+            cached = _STATE["fig_cache"].get(key)
+        if cached is not None:
+            return cached
+        figure = _build_figure_json(
+            tier_id,
+            diag_name,
+            var_id,
+            all_datasets=all_datasets,
+        )
+        if figure is not None:
+            with _fig_cache_lock:
+                _STATE["fig_cache"][key] = figure
+        return figure
 
 
 def _prebuild_all_figures() -> None:
-    """Pre-build every figure in background so the first click is instant."""
+    """Pre-build every figure in background so the first click is instant.
+
+    Figures that a user asks for come first: no new figure is started while a
+    request is being answered.
+    """
     for tier in _STATE["tiers"]:
-        tier_id = tier["id"]
-        for diag_name in tier["db_data"]:
-            with _fig_cache_lock:
-                already_built = any(
-                    k[0] == tier_id and k[1] == diag_name for k in _STATE["fig_cache"]
-                )
-            if not already_built:
-                _build_diag_figures(tier_id, diag_name)
+        for diag_name, tables in tier["db_data"].items():
+            data_df = tables.get("raw_output")
+            if data_df is None:
+                continue
+            dtype = tier["diag_types"].get(diag_name, "Unknown")
+            for var_id in _get_plotted_variables(data_df, dtype):
+                if data_df[var_id].isna().all():
+                    continue
+                _idle.wait()
+                _get_figure_json(tier["id"], diag_name, var_id)
     print("  [server] figure cache warm.", flush=True)  # noqa: T201
+
+
+@contextlib.contextmanager
+def _answering() -> Iterator[None]:
+    """Let the background thread wait while a figure request is answered."""
+    global _n_requests  # noqa: PLW0603
+    with _requests_lock:
+        _n_requests += 1
+        _idle.clear()
+    try:
+        yield
+    finally:
+        with _requests_lock:
+            _n_requests -= 1
+            if not _n_requests:
+                _idle.set()
 
 
 # ---------------------------------------------------------------------------
@@ -319,7 +444,14 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(b'{"error":"bad request"}', status=400)
                 return
             tier_id, diag_name, var_id = parts
-            data = _get_figure_json(tier_id, diag_name, var_id)
+            all_datasets = parse_qs(parsed.query).get("datasets") == ["all"]
+            with _answering():
+                data = _get_figure_json(
+                    tier_id,
+                    diag_name,
+                    var_id,
+                    all_datasets=all_datasets,
+                )
             if data is None:
                 self._send(b'{"error":"not found"}', status=404)
                 return
