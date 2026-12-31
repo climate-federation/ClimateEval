@@ -90,6 +90,10 @@ This will be the first release. It contains everything developed since April
   of the output; the scoreboard of a single model had reversed colours;
   the bars of scalar figures did not start at zero; and
   loading many monthly ORAS5 files took hours.
+- `PrecipitationBuoyancy` paired the levels of the column with the wrong
+  pressures, which changed the slope by a factor of about 4. Model and
+  observations are now compared over the same months and pressure levels, by
+  default for 1983-2014 (#71).
 
 ### Packaging
 
