@@ -229,6 +229,27 @@ def test_invalid_options_and_non_daily_data() -> None:
         _diagnostic(variable)._safely_preprocess(monthly, variable)
 
 
+def test_time_in_hours_gives_the_same_statistics() -> None:
+    """The time of ERA5 is given in hours."""
+    diagnostic = _diagnostic(_variable())
+    in_days = _pr_cube(_rain())
+    in_hours = in_days.copy()
+    in_hours.coord("time").convert_units("hours since 1970-01-01 00:00:00")
+
+    results = [
+        diagnostic._statistics_by_group(
+            cube,
+            ["ann"],
+            "year",
+            lambda values, _weights: {"mean": float(values.mean())},
+        )
+        for cube in (in_days, in_hours)
+    ]
+
+    assert len(results[0]) == 4
+    assert results[0] == results[1]
+
+
 def test_get_output_layout() -> None:
     data = _rain()
     variable = _variable(

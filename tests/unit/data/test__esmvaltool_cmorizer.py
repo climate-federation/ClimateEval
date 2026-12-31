@@ -227,6 +227,33 @@ def test_download_and_format(
 
 
 @pytest.mark.usefixtures("private_tempdir")
+def test_local_raw_data_are_formatted_instead_of_downloaded(
+    tmp_path: Path,
+    fake_data_command: type[_FakeDataCommand],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw_dir = tmp_path / "RAWOBS"
+    raw_dir.mkdir()
+    (raw_dir / "raw_download.dat").write_text("raw")
+    monkeypatch.setenv("CLIMATEEVAL_RAWOBS_DIR", str(raw_dir))
+    variable = Variable("tas", "tas", "mon")
+
+    # Without raw data of this data set it is downloaded
+    _DummyCMORizer().download(variable, tmp_path / "downloaded")
+    assert [call[0] for call in fake_data_command.calls] == ["download", "format"]
+
+    fake_data_command.calls.clear()
+    (raw_dir / "Tier3" / "DUMMY-OBS").mkdir(parents=True)
+    files = _DummyCMORizer().download(variable, tmp_path / "local")
+
+    assert [call[:3] for call in fake_data_command.calls] == [
+        ("format", "DUMMY-OBS", raw_dir),
+    ]
+    assert len(files) == 2
+    assert (raw_dir / "raw_download.dat").exists()
+
+
+@pytest.mark.usefixtures("private_tempdir")
 def test_download_does_not_overwrite_other_variables(
     tmp_path: Path,
     fake_data_command: type[_FakeDataCommand],

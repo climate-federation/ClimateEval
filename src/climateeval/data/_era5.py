@@ -2,21 +2,30 @@
 
 from __future__ import annotations
 
+import os
 import tempfile
 from abc import abstractmethod
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import cdsapi
+import dask.array as da
 import iris
+import numpy as np
 from esmvalcore.cmor._fixes.native6.era5 import (
     fix_accumulated_units,
     fix_hourly_time_coordinate,
 )
 from esmvalcore.cmor.fix import fix_data, fix_metadata
-from esmvalcore.preprocessor import clip_timerange, daily_statistics
+from esmvalcore.preprocessor import (
+    clip_timerange,
+    daily_statistics,
+    regrid,
+    regrid_time,
+)
 from iris.coords import CellMethod
 from iris.cube import CubeList
+from loguru import logger
 
 from climateeval._config import setup_esmvaltool_config_and_logging
 from climateeval._utils import load_cubes
@@ -167,6 +176,22 @@ daily mean is the daily accumulation divided by the length of the day, i.e. the
 daily precipitation rate in kg m-2 s-1.
 
 """
+
+DAILY_POOL_FILES: dict[str, str] = {
+    "pr": "sf/fc/1D/228/E5sf12_1D_{year}-{month:02d}_228.grb",
+}
+"""Files with daily data in the ERA5 pool of DKRZ, relative to its root.
+
+The daily precipitation is the sum of the 24 hourly accumulations that end
+between 01:00 of the day and 00:00 of the next one (in m), i.e. exactly the
+precipitation of that day.
+
+"""
+
+_DEFAULT_POOL_DIR = "/pool/data/ERA5/E5"
+_POOL_TARGET_GRID = "0.25x0.25"  # resolution of the data of the CDS
+_SECONDS_PER_DAY = 86400.0
+_WATER_DENSITY = 1000.0
 
 _CELL_METHODS: dict[str, str] = {
     "mean": "mean",
@@ -423,6 +448,12 @@ class ERA5Daily(ERA5):
     the following year contributes and is aggregated from 23 instead of 24
     hourly steps; request one additional year if that endpoint matters.
 
+    On DKRZ Levante, the daily precipitation is read from the ERA5 pool instead
+    of the CDS (see :data:`DAILY_POOL_FILES`), which is much faster and includes
+    the last day completely. Use the environment variable
+    ``CLIMATEEVAL_ERA5_POOL_DIR`` to set another location of the pool, or set it
+    to an empty string to always use the CDS.
+
     """
 
     def download(self, variable: Variable, data_root_dir: Path | str) -> list[Path]:
@@ -448,6 +479,14 @@ class ERA5Daily(ERA5):
         ):
             msg = f"Variable '{variable.var_name}' is not supported for daily ERA5"
             raise NotImplementedError(msg)
+
+        pool_files = self._get_pool_files(variable)
+        if pool_files:
+            logger.debug(f"Reading {variable} of {self.id} from the ERA5 pool")
+            return [
+                self._format_pool_files(files, variable, data_root_dir=data_root_dir)
+                for files in pool_files
+            ]
 
         # Raw downloaded data will be stored in temporary directory. Our "raw"
         # data will be the formatted data by ESMValTool.
@@ -613,6 +652,71 @@ class ERA5Daily(ERA5):
             raise ValueError(msg)
 
         return list(range(start_year, end_year + 1))
+
+    def _get_pool_files(self, variable: Variable) -> list[list[Path]]:
+        """Get the pool files of each year (empty if one of them is missing)."""
+        pool_dir = os.environ.get("CLIMATEEVAL_ERA5_POOL_DIR", _DEFAULT_POOL_DIR)
+        if not pool_dir or variable.var_name not in DAILY_POOL_FILES:
+            return []
+        pattern = DAILY_POOL_FILES[variable.var_name]
+        files = [
+            [Path(pool_dir) / pattern.format(year=year, month=m) for m in range(1, 13)]
+            for year in self._get_years(variable)
+        ]
+        missing = [
+            path for year_files in files for path in year_files if not path.is_file()
+        ]
+        if missing:
+            logger.debug(
+                f"{len(missing)} file(s) of {self.id} are not in the ERA5 pool "
+                f"(e.g. {missing[0]})",
+            )
+            return []
+        return files
+
+    def _format_pool_files(
+        self,
+        files: list[Path],
+        variable: Variable,
+        *,
+        data_root_dir: Path,
+    ) -> Path:
+        """Format the daily accumulations of one year.
+
+        The pool contains the original reduced Gaussian grid, which is
+        interpolated to the regular 0.25 degree grid of the CDS.
+        """
+        cubes = load_cubes([str(path) for path in files])
+        for cube in cubes:
+            cube.attributes = {}
+        cube = cubes.concatenate_cube()
+        for coord in ("forecast_period", "originating_centre"):
+            if cube.coords(coord):
+                cube.remove_coord(coord)
+        with setup_esmvaltool_config_and_logging():
+            cube = regrid(cube, _POOL_TARGET_GRID, "linear", cache_weights=True)
+            # The outermost latitudes are closer to the poles than any point of
+            # the Gaussian grid; use the values of the neighbouring latitudes
+            data = cube.core_data()
+            data = da.concatenate(
+                [data[:, 1:2], data[:, 1:-1], data[:, -2:-1]],
+                axis=1,
+            )
+            # m per day -> kg m-2 s-1
+            data = data * (_WATER_DENSITY / _SECONDS_PER_DAY)
+            cube.data = data.astype(np.float32)
+            cube.units = "kg m-2 s-1"
+            # The time stamps of the pool are at 12:30
+            cube = regrid_time(cube, "day")
+        self._set_daily_metadata(cube, variable, "mean")
+
+        data_dir = self._get_data_dir(data_root_dir, variable)
+        data_dir.mkdir(parents=True, exist_ok=True)
+        facets = self._get_esmvaltool_facets(variable)
+        target = data_dir / self._get_output_filename(cube, **facets)
+        iris.save(cube, target)
+
+        return target
 
     @staticmethod
     def _set_daily_metadata(cube: Cube, variable: Variable, operator: str) -> None:

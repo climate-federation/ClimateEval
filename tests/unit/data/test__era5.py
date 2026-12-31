@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import calendar
 import re
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 import iris
 import numpy as np
 import pytest
+from cf_units import Unit
 from iris.coords import AuxCoord, DimCoord
 from iris.cube import Cube
 
@@ -15,6 +18,7 @@ from climateeval.data import (
     ERA5Daily,
     ERA5Hourly,
     ERA5Monthly,
+    _era5,
 )
 from climateeval.data._era5 import VARIABLE_MAPPING
 from tests.sample_data.create_sample_data_sources import (
@@ -636,6 +640,108 @@ def test_daily_download_requests_one_year_at_a_time(
         assert request["data_format"] == "netcdf"
     assert len(format_calls) == 1
     assert len(format_calls[0]) == 3
+
+
+@pytest.fixture
+def era5_pool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Create a small ERA5 pool with the daily precipitation of 1999 and 2000.
+
+    The amount is 8.64 mm on the first day of the first month and increases by
+    0.0864 mm (1e-6 kg m-2 s-1) per day.
+    """
+    pool = tmp_path / "pool"
+    lats = np.arange(-80.0, 81.0, 20.0)
+    lons = np.arange(0.0, 360.0, 30.0)
+    lat, lon = (grid.ravel() for grid in np.meshgrid(lats, lons))
+    units = Unit("hours since 1970-01-01", calendar="standard")
+    n_days = 0
+    for year in (1999, 2000):
+        for month in range(1, 13):
+            days = calendar.monthrange(year, month)[1]
+            time = DimCoord(
+                [
+                    units.date2num(datetime(year, month, day, 12, 30))  # noqa: DTZ001
+                    for day in range(1, days + 1)
+                ],
+                standard_name="time",
+                units=units,
+            )
+            amount = 8.64e-3 + 8.64e-5 * np.arange(n_days, n_days + days)
+            n_days += days
+            cube = Cube(
+                np.broadcast_to(amount[:, None], (days, lat.size)).copy(),
+                long_name="unknown",
+                dim_coords_and_dims=[(time, 0)],
+                aux_coords_and_dims=[
+                    (AuxCoord(lat, standard_name="latitude", units="degrees"), 1),
+                    (AuxCoord(lon, standard_name="longitude", units="degrees"), 1),
+                ],
+                attributes={"month": str(month)},
+            )
+            path = pool / _era5.DAILY_POOL_FILES["pr"].format(year=year, month=month)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            netcdf = path.with_suffix(".nc")
+            iris.save(cube, netcdf)
+            netcdf.rename(path)
+    monkeypatch.setenv("CLIMATEEVAL_ERA5_POOL_DIR", str(pool))
+    # The outermost latitudes are poleward of all points, as for the real data
+    monkeypatch.setattr(_era5, "_POOL_TARGET_GRID", "10x10")
+    return pool
+
+
+def test_daily_precipitation_is_read_from_the_pool(
+    daily_data_source: ERA5Daily,
+    era5_pool: Path,
+    tmp_path: Path,
+) -> None:
+    variable = Variable("pr", "pr", "day", timerange="1999/2000")
+
+    paths = daily_data_source.download(variable, tmp_path)
+
+    assert len(paths) == 2
+    cube = iris.load_cube(paths[1])
+    assert cube.shape == (366, 18, 36)
+    assert cube.dtype == np.float32
+    assert cube.units == "kg m-2 s-1"
+    assert cube.standard_name == "precipitation_flux"
+    assert not np.ma.is_masked(cube.data)
+    # 1999 has 365 days
+    np.testing.assert_allclose(cube.data[0], 1.0e-4 + 365 * 1.0e-6, rtol=1e-5)
+    time = cube.coord("time")
+    bounds = time.units.num2date(time.bounds[0])
+    assert [str(bound) for bound in bounds] == [
+        "2000-01-01 00:00:00",
+        "2000-01-02 00:00:00",
+    ]
+
+    # The formatted files are found again
+    prepared = daily_data_source.get_cube(
+        tmp_path,
+        variable,
+        download_missing_data=False,
+    )
+    assert prepared.shape[0] == 365 + 366
+
+
+@pytest.mark.parametrize(
+    ("var_name", "timerange", "pool_dir"),
+    [
+        ("pr", "2000/2001", None),  # 2001 is not in the pool
+        ("tas", "1999/2000", None),  # not available
+        ("pr", "1999/2000", ""),  # switched off
+    ],
+)
+def test_daily_data_not_in_the_pool(
+    era5_pool: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    var_name: str,
+    timerange: str,
+    pool_dir: str | None,
+) -> None:
+    if pool_dir is not None:
+        monkeypatch.setenv("CLIMATEEVAL_ERA5_POOL_DIR", pool_dir)
+    variable = Variable(var_name, var_name, "day", timerange=timerange)
+    assert ERA5Daily()._get_pool_files(variable) == []
 
 
 @pytest.mark.parametrize(

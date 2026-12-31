@@ -33,11 +33,6 @@ pixi install
 Then either open a shell in the environment (`pixi shell`) or prefix the
 commands below with `pixi run`.
 
-> **Note on Ocean Heat Content.** The `phcint` derivation used by the OHC
-> diagnostic currently lives only on the ESMValCore `expand_icon_xpp_ocean`
-> branch (not yet upstream). On a stock install the OHC run will fail until that
-> branch is installed. The SST/sea-ice/AMOC runs work without it.
-
 ## 2. Stage the observational references
 
 The references are already CMORized in the shared ESMValTool OBS pool on Levante.
@@ -48,8 +43,12 @@ cd examples/ocean
 bash stage_obs_refs.sh ~/climateeval_input
 ```
 
-This requires read access to `/work/bd0854` (group `bd0854`). It stages OSI-450,
-HadISST, NSIDC-G02202, ESACCI-SST, NOAA-ERSSTv5, WOA, ESACCI-OC, EN4 and IAP.
+It stages OSI-450, HadISST, ESA CCI sea ice, NSIDC-G02202, ESACCI-SST,
+NOAA-ERSSTv5, WOA, ESACCI-OC, EN4 and IAP. Data sets that you cannot read are
+skipped with a message. The formatted NSIDC-G02202 data are only readable for
+members of the group `bd0854`; for everyone else, the script formats the raw data,
+which takes about 2 minutes. Run it with `pixi run bash stage_obs_refs.sh ...`
+for this, as it needs ClimateEval.
 
 ORAS5 (for mixed-layer depth) and RAPID (for AMOC) are read directly from shared
 paths and do **not** need staging. They are pointed at by environment variables

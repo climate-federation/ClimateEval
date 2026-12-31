@@ -150,7 +150,7 @@ variable itself pre-computed under its own name:
 | `qep` | `evspsbl`, `pr` |
 | `rtnt` | `rsdt`, `rsut`, `rlut` |
 | `swcre` | `rsut`, `rsutcs` |
-| `phcint` | no derivation available — must be provided directly |
+| `phcint` | `thetao` |
 
 (Generated with ESMValCore's `get_required(var, "CMIP6")`; `climateeval
 check` reports exactly which sources are missing.)

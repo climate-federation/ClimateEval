@@ -398,7 +398,7 @@ def _check_derived_sources(
         with setup_esmvaltool_config_and_logging():
             facets = get_required(variable.var_name, "CMIP6")
     except NotImplementedError as exc:
-        # e.g. phcint: no ESMValCore derivation script available
+        # no ESMValCore derivation script available
         return [
             CheckResult(
                 "sources",
