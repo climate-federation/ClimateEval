@@ -1323,6 +1323,32 @@ function _syncVarNavs() {
 }
 window.addEventListener('resize', function() { clearTimeout(window._vnT); window._vnT = setTimeout(_syncVarNavs, 150); });
 
+// Figures with one row per dataset arrive with the first datasets only: offer
+// to load the others.
+function _offerAllDatasets(panel, div, figData) {
+  var old = panel.querySelector('.all-datasets-btn');
+  if (old) old.remove();
+  var n = ((figData.layout || {}).meta || {}).hiddenDatasets;
+  if (!n) return;
+  var btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'detail-toggle-btn all-datasets-btn';
+  btn.textContent = 'Show ' + n + ' more dataset' + (n > 1 ? 's' : '');
+  btn.onclick = function() {
+    var graphId = panel.getAttribute('data-graph');
+    btn.remove();
+    Plotly.purge(div);
+    // a new element, which the resize observer of the old figure does not watch
+    var fresh = div.cloneNode(false);
+    fresh.className = '';
+    fresh.setAttribute('data-api-url', div.getAttribute('data-api-url') + '?datasets=all');
+    div.replaceWith(fresh);
+    delete _rendered[graphId];
+    renderPanel(panel.id);
+  };
+  panel.querySelector('.plot-title-bar').appendChild(btn);
+}
+
 function renderPanel(panelId) {
   if (typeof Plotly === 'undefined') return;
   var panel = document.getElementById(panelId);
@@ -1361,6 +1387,7 @@ function renderPanel(panelId) {
           div.innerHTML = '';
           _applyFigData(div, figData);
           _rendered[graphId] = true;
+          _offerAllDatasets(panel, div, figData);
         })
         .catch(function(e) {
           div.innerHTML = '<div class="plot-error">Failed to load figure: ' + e.message + '</div>';

@@ -13,7 +13,8 @@ All of them reduce one experiment to a few scalars, so they are built on
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar
+import functools
+from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple
 
 import numpy as np
 from esmvalcore.preprocessor import (
@@ -22,6 +23,7 @@ from esmvalcore.preprocessor import (
     extract_region,
     regrid,
 )
+from iris.util import reverse
 from loguru import logger
 
 from climateeval import Variable
@@ -46,6 +48,70 @@ if TYPE_CHECKING:
 
 _MIN_COLUMN_LEVELS = 2
 """Fewest common pressure levels a column integral needs."""
+
+_LEVEL_TOLERANCE = 1.0e-6
+"""Relative difference below which two pressure levels are the same level.
+
+Some models write their levels with a rounding error (e.g. 100000.00000001 Pa).
+"""
+
+
+class _BuoyancyData(NamedTuple):
+    """Monthly data of a model or of the observations in the tropical band."""
+
+    pr: Cube
+    ta: Cube
+    hus: Cube
+
+
+def _select_times(cube: Cube, selection: np.ndarray) -> Cube:
+    """Select time steps of a cube whose first dimension is time."""
+    if selection.size == cube.shape[0]:
+        return cube
+    return cube[selection]
+
+
+def _align_months(*cubes: Cube) -> tuple[Cube, ...]:
+    """Select the calendar months that all cubes cover.
+
+    Raises
+    ------
+    ValueError
+        If the cubes do not share any month.
+
+    """
+    keys = []
+    for cube in cubes:
+        years, months = calendar_years_and_months(cube)
+        keys.append(years * 12 + months)
+    common = functools.reduce(np.intersect1d, keys)
+    if not common.size:
+        msg = "the data sets have no month in common"
+        raise ValueError(msg)
+    return tuple(
+        _select_times(cube, np.flatnonzero(np.isin(key, common)))
+        for cube, key in zip(cubes, keys, strict=True)
+    )
+
+
+def _on_levels(cube: Cube, levels: list[float]) -> Cube:
+    """Get a cube on the given pressure levels, from the bottom to the top.
+
+    ESMValCore's vertical interpolation returns only missing values if the
+    levels are given in the opposite direction, and for levels that lie outside
+    the data merely by a rounding error. The latter are replaced by the
+    corresponding level of the data.
+    """
+    points = cube.coord("air_pressure").points.astype(float)
+    starts_at_bottom = bool(points[0] > points[-1])
+    snapped = []
+    for level in sorted(levels, reverse=starts_at_bottom):
+        nearest = float(points[np.abs(points - level).argmin()])
+        same = np.isclose(nearest, level, rtol=_LEVEL_TOLERANCE, atol=0.0)
+        snapped.append(nearest if same else level)
+    with setup_esmvaltool_config_and_logging():
+        cube = extract_levels(cube, snapped, "linear")
+    return cube if starts_at_bottom else reverse(cube, "air_pressure")
 
 
 class EnergyBalance(ScalarExperimentDiagnostic):
@@ -331,17 +397,21 @@ class PrecipitationBuoyancy(ScalarExperimentDiagnostic):
     ``h = c_p ta + g zg + L_v hus`` (MJ m-2) over the tropical band, pooling
     time and space.
 
-    The column integral spans the pressure levels the monthly data actually
-    carry (``plev19`` for CMIP6 Amon output), so it is a partial column; the
-    optional observational reference is truncated the same way. That
-    reference is the same statistic computed from GPCP precipitation and ERA5
-    temperature and humidity over ``observation_timerange``, and is emitted
-    as ``precip_buoyancy_slope_obs`` when those data can be obtained; it is
-    computed once and repeated for every ensemble member. ERA5 is
-    served without geopotential height, so the reference column uses the
-    hydrostatic height of its own temperature and humidity profiles
-    (:func:`~climateeval.diags._physics.hydrostatic_height`); the missing
-    surface term is constant in time and drops out of the anomalies.
+    The reference is the same statistic computed from GPCP precipitation and
+    ERA5 temperature and humidity. It is emitted as
+    ``precip_buoyancy_slope_obs`` when those data can be obtained. Both slopes
+    are calculated in exactly the same way:
+
+    - over the calendar months that the model, GPCP and ERA5 share within
+      ``observation_timerange``;
+    - over the pressure levels both sides have data on. The monthly data of a
+      model usually carry fewer levels than ERA5 (``plev19`` for CMIP6 Amon
+      output), so the reference is calculated anew for each model;
+    - with the hydrostatic height of each side's own temperature and humidity
+      profiles (:func:`~climateeval.diags._physics.hydrostatic_height`),
+      because ERA5 is served without geopotential height. The height of the
+      lowest level is missing; it is the same for all levels of a column and
+      its climatology drops out of the anomalies.
 
     Additional keyword arguments
     ----------------------------
@@ -351,22 +421,23 @@ class PrecipitationBuoyancy(ScalarExperimentDiagnostic):
         Compute the GPCP/ERA5 reference slope. With ``False``, or whenever
         the observations cannot be obtained and ``fail_on_missing_data`` is
         ``False``, only the model slope is emitted.
-    observation_timerange: str (default: "19790101/20141231")
-        Time range of the observational reference (GPCP starts in 1979).
+    observation_timerange: str (default: "19830101/20141231")
+        Time range of the regression (GPCP starts in 1983). A model without
+        any data in this time range is regressed over its whole record and
+        has no reference.
 
     """
 
     _required_data_keys = ("historical",)
 
     _default_latitude_band: ClassVar[tuple[float, float]] = (-20.0, 20.0)
-    _default_observation_timerange: ClassVar[str] = "19790101/20141231"
+    _default_observation_timerange: ClassVar[str] = "19830101/20141231"
     _joules_per_megajoule: ClassVar[float] = 1.0e6
 
     _pr: ClassVar[Variable] = Variable("pr", "pr", "mon")
     _ta: ClassVar[Variable] = Variable("ta", "ta", "mon")
-    _zg: ClassVar[Variable] = Variable("zg", "zg", "mon")
     _hus: ClassVar[Variable] = Variable("hus", "hus", "mon")
-    _input_variables: ClassVar[tuple[Variable, ...]] = (_pr, _ta, _zg, _hus)
+    _input_variables: ClassVar[tuple[Variable, ...]] = (_pr, _ta, _hus)
 
     _slope_variable: ClassVar[Variable] = Variable(
         "precip_buoyancy_slope",
@@ -401,8 +472,8 @@ class PrecipitationBuoyancy(ScalarExperimentDiagnostic):
                 self._default_observation_timerange,
             ),
         )
-        self._observed_slope_cache: float | None = None
-        self._observed_slope_known: bool = False
+        self._observations_cache: _BuoyancyData | None = None
+        self._observations_known: bool = False
 
     def _calculate_raw_output(
         self,
@@ -410,33 +481,100 @@ class PrecipitationBuoyancy(ScalarExperimentDiagnostic):
     ) -> dict[Variable, Cube]:
         """Calculate diagnostic raw output."""
         data = complex_data_source.data["historical"]
-        slope = self._pooled_slope(
-            *(self._prepared_cube(data, var) for var in self._input_variables),
+        model = self._select_period(
+            _BuoyancyData(
+                *(
+                    self._tropical_band(self._prepared_cube(data, variable))
+                    for variable in self._input_variables
+                ),
+            ),
         )
-        values = {self._slope_variable: slope}
-        observed_slope = self._observed_slope()
-        if observed_slope is not None:
-            values[self._slope_obs_variable] = observed_slope
-        return self._scalar_cubes(values)
+        levels = self._levels_with_data(
+            model.ta,
+            model.hus,
+            self._common_levels(model.ta, model.hus),
+        )
+        observations = self._observations()
+        if observations is not None:
+            matched = self._match_observations(model, observations, levels)
+            if matched is not None:
+                model, observations, levels = matched
+                return self._scalar_cubes(
+                    {
+                        self._slope_variable: self._pooled_slope(model, levels),
+                        self._slope_obs_variable: self._pooled_slope(
+                            observations,
+                            levels,
+                        ),
+                    },
+                )
+        return self._scalar_cubes(
+            {self._slope_variable: self._pooled_slope(model, levels)},
+        )
 
-    def _pooled_slope(self, pr: Cube, ta: Cube, zg: Cube, hus: Cube) -> float:
-        """Get the pooled slope of P' (mm day-1) on column MSE' (MJ m-2)."""
-        pr, ta, zg, hus = (self._tropical_band(cube) for cube in (pr, ta, zg, hus))
-        column, level_cube = self._column_moist_static_energy(ta, zg, hus)
-        column_anomaly = (
-            _physics.deseasonalised_anomalies(
-                column,
-                calendar_years_and_months(level_cube)[1],
-            )
-            / self._joules_per_megajoule
+    def _select_period(self, model: _BuoyancyData) -> _BuoyancyData:
+        """Get the common months of a model within the reference period."""
+        model = _BuoyancyData(*_align_months(*model))
+        start, end = (
+            int(bound[:4]) for bound in self._observation_timerange.split("/")
         )
-        with setup_esmvaltool_config_and_logging():
-            pr = anomalies(pr, period="month")
-        precipitation_anomaly = as_float_array(pr.data) * _physics.SECONDS_PER_DAY
-        n_time = min(precipitation_anomaly.shape[0], column_anomaly.shape[0])
+        years, _ = calendar_years_and_months(model.pr)
+        selection = np.flatnonzero((years >= start) & (years <= end))
+        if not selection.size:
+            logger.warning(
+                f"Diagnostic '{self.name}': the model has no data within "
+                f"{self._observation_timerange}, using its whole record",
+            )
+            return model
+        return _BuoyancyData(*(_select_times(cube, selection) for cube in model))
+
+    def _match_observations(
+        self,
+        model: _BuoyancyData,
+        observations: _BuoyancyData,
+        levels: list[float],
+    ) -> tuple[_BuoyancyData, _BuoyancyData, list[float]] | None:
+        """Get the months and pressure levels that model and observations share.
+
+        ``None`` if there are not enough of them for a reference slope.
+        """
+        try:
+            aligned = _align_months(*model, *observations)
+        except ValueError as exc:
+            logger.warning(f"Diagnostic '{self.name}': no reference slope ({exc})")
+            return None
+        n_model = len(model)
+        model = _BuoyancyData(*aligned[:n_model])
+        observations = _BuoyancyData(*aligned[n_model:])
+
+        # ESMValCore does not extrapolate, so skip levels outside the reference
+        profiles = (observations.ta, observations.hus)
+        points = [cube.coord("air_pressure").points for cube in profiles]
+        lowest = max(p.min() for p in points) * (1.0 - _LEVEL_TOLERANCE)
+        highest = min(p.max() for p in points) * (1.0 + _LEVEL_TOLERANCE)
+        shared = [level for level in levels if lowest <= level <= highest]
+        try:
+            shared = self._levels_with_data(*profiles, shared)
+        except ValueError as exc:
+            logger.warning(f"Diagnostic '{self.name}': no reference slope ({exc})")
+            return None
+        if len(shared) < len(levels):
+            dropped = [level for level in levels if level not in shared]
+            logger.debug(
+                f"Diagnostic '{self.name}': the observations have no data on the "
+                f"pressure levels {dropped} Pa, skipping them",
+            )
+        return model, observations, shared
+
+    def _pooled_slope(self, data: _BuoyancyData, levels: list[float]) -> float:
+        """Get the pooled slope of P' (mm day-1) on column MSE' (MJ m-2)."""
+        months = calendar_years_and_months(data.pr)[1]
+        column = self._column_moist_static_energy(data.ta, data.hus, levels)
         return _physics.pooled_regression_slope(
-            precipitation_anomaly[:n_time],
-            column_anomaly[:n_time],
+            _physics.deseasonalised_anomalies(as_float_array(data.pr.data), months)
+            * _physics.SECONDS_PER_DAY,
+            _physics.deseasonalised_anomalies(column, months)
+            / self._joules_per_megajoule,
         )
 
     def _tropical_band(self, cube: Cube) -> Cube:
@@ -451,63 +589,91 @@ class PrecipitationBuoyancy(ScalarExperimentDiagnostic):
             )
 
     @staticmethod
-    def _column_moist_static_energy(
-        ta: Cube,
-        zg: Cube,
-        hus: Cube,
-    ) -> tuple[np.ndarray, Cube]:
-        """Get the column-integrated MSE (J m-2) and the cube it came from.
+    def _common_levels(ta: Cube, hus: Cube) -> list[float]:
+        """Get the pressure levels (Pa) that both profiles carry."""
+        hus_points = hus.coord("air_pressure").points.astype(float)
+        return sorted(
+            float(level)
+            for level in ta.coord("air_pressure").points
+            if np.isclose(hus_points, level, rtol=_LEVEL_TOLERANCE, atol=0.0).any()
+        )
+
+    @staticmethod
+    def _levels_with_data(ta: Cube, hus: Cube, levels: list[float]) -> list[float]:
+        """Drop the levels on which one of the profiles has no data at all.
+
+        A single empty level would leave no valid column. Levels that are only
+        partly missing (e.g. below the surface) are kept.
 
         Raises
         ------
         ValueError
-            If the three profiles share fewer than two pressure levels.
+            If fewer than two pressure levels remain.
 
         """
-        levels = sorted(
-            set(ta.coord("air_pressure").points.astype(float))
-            & set(zg.coord("air_pressure").points.astype(float))
-            & set(hus.coord("air_pressure").points.astype(float)),
-        )
+        if len(levels) >= _MIN_COLUMN_LEVELS:
+            has_data = np.ones(len(levels), dtype=bool)
+            for cube in (ta, hus):
+                on_levels = _on_levels(cube, levels)
+                axis = on_levels.coord_dims("air_pressure")[0]
+                data = np.moveaxis(as_float_array(on_levels.data), axis, 0)
+                has_data &= np.isfinite(data).reshape(len(levels), -1).any(axis=1)
+            bottom_up = sorted(levels, reverse=True)
+            levels = sorted(np.array(bottom_up)[has_data].tolist())
         if len(levels) < _MIN_COLUMN_LEVELS:
             msg = (
                 f"the column integral of the moist static energy needs at least "
                 f"{_MIN_COLUMN_LEVELS} common pressure levels, got {levels}"
             )
             raise ValueError(msg)
-        with setup_esmvaltool_config_and_logging():
-            ta, zg, hus = (
-                extract_levels(cube, levels, "linear") for cube in (ta, zg, hus)
-            )
-        moist_static_energy = _physics.moist_static_energy(
-            as_float_array(ta.data),
-            as_float_array(zg.data),
-            as_float_array(hus.data),
-        )
-        column = _physics.mass_weighted_column_integral(
-            moist_static_energy,
-            np.asarray(levels, dtype=float),
-            axis=ta.coord_dims("air_pressure")[0],
-        )
-        return column, ta
+        return levels
 
-    def _observed_slope(self) -> float | None:
-        """Get the GPCP/ERA5 reference slope, or ``None`` if unobtainable.
+    @staticmethod
+    def _column_moist_static_energy(
+        ta: Cube,
+        hus: Cube,
+        levels: list[float],
+    ) -> np.ndarray:
+        """Get the column-integrated moist static energy (J m-2)."""
+        ta, hus = (_on_levels(cube, levels) for cube in (ta, hus))
+        # Use the pressure of the data: its order differs from that of `levels`
+        pressure = ta.coord("air_pressure").points.astype(float)
+        axis = ta.coord_dims("air_pressure")[0]
+        temperature = as_float_array(ta.data)
+        specific_humidity = as_float_array(hus.data)
+        height = _physics.hydrostatic_height(
+            temperature,
+            specific_humidity,
+            pressure,
+            axis=axis,
+        )
+        return _physics.mass_weighted_column_integral(
+            _physics.moist_static_energy(temperature, height, specific_humidity),
+            pressure,
+            axis=axis,
+        )
 
-        The slope is computed once per diagnostic and reused for the
-        benchmarked model and every member of the comparison ensemble.
+    def _observations(self) -> _BuoyancyData | None:
+        """Get the observed (pr, ta, hus), or ``None`` if unobtainable.
+
+        They are loaded once per diagnostic and reused for the benchmarked
+        model and every member of the comparison ensemble.
         """
-        if not self._observed_slope_known:
-            self._observed_slope_cache = self._compute_observed_slope()
-            self._observed_slope_known = True
-        return self._observed_slope_cache
+        if not self._observations_known:
+            self._observations_cache = self._load_observations()
+            self._observations_known = True
+        return self._observations_cache
 
-    def _compute_observed_slope(self) -> float | None:
-        """Compute the GPCP/ERA5 reference slope, or ``None`` if unobtainable."""
+    def _load_observations(self) -> _BuoyancyData | None:
+        """Load the observed (pr, ta, hus), or ``None`` if unobtainable."""
         if not self._use_observations:
             return None
         try:
-            return self._pooled_slope(*self._observation_cubes())
+            observations = _BuoyancyData(
+                *(self._tropical_band(cube) for cube in self._observation_cubes()),
+            )
+            for cube in observations:
+                cube.data  # noqa: B018 - load only once for all models
         except Exception as exc:
             if self._fail_on_missing_data:
                 raise
@@ -516,29 +682,15 @@ class PrecipitationBuoyancy(ScalarExperimentDiagnostic):
                 f"({type(exc).__name__}: {exc}); emitting the model slope alone",
             )
             return None
+        return observations
 
-    def _observation_cubes(self) -> tuple[Cube, Cube, Cube, Cube]:
-        """Get the observed (pr, ta, zg, hus) cubes of the reference slope."""
-        pr = self._observation_cube(GPCP, self._pr)
-        ta = self._observation_cube(ERA5Monthly, self._ta)
-        hus = self._observation_cube(ERA5Monthly, self._hus)
-        try:
-            zg = self._observation_cube(ERA5Monthly, self._zg)
-        except Exception as exc:  # noqa: BLE001 - ERA5 is served without zg
-            logger.warning(
-                f"Diagnostic '{self.name}': no observed geopotential height "
-                f"({type(exc).__name__}: {exc}); using the hydrostatic height of "
-                f"the observed temperature and humidity profiles instead",
-            )
-            zg = ta.copy(
-                _physics.hydrostatic_height(
-                    as_float_array(ta.data),
-                    as_float_array(hus.data),
-                    ta.coord("air_pressure").points.astype(float),
-                    axis=ta.coord_dims("air_pressure")[0],
-                ),
-            )
-        return (pr, ta, zg, hus)
+    def _observation_cubes(self) -> tuple[Cube, Cube, Cube]:
+        """Get the observed (pr, ta, hus) cubes of the reference slope."""
+        return (
+            self._observation_cube(GPCP, self._pr),
+            self._observation_cube(ERA5Monthly, self._ta),
+            self._observation_cube(ERA5Monthly, self._hus),
+        )
 
     def _observation_cube(
         self,
