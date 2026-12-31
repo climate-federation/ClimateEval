@@ -174,6 +174,14 @@ daily mean; add an entry to `DAILY_SOURCE_VARIABLES` / `DAILY_OPERATORS` in
 [`_era5.py`](../src/climateeval/data/_era5.py) to derive a different daily
 statistic. Pressure level variables are not supported.
 
+On DKRZ Levante, the daily precipitation is read from the ERA5 pool
+(`/pool/data/ERA5`) instead, without any download. The pool contains daily sums of
+the 24 hourly accumulations of each day, so the result is the same daily mean,
+interpolated from the original grid to 0.25°. One year takes about half a minute
+and 1.5 GB. The CDS is used if a file of the requested years is missing. Set
+`CLIMATEEVAL_ERA5_POOL_DIR` if the pool is elsewhere, or to an empty string to
+always use the CDS.
+
 Hourly ERA5 is large, so - unlike for `ERA5Monthly` and `ERA5Hourly` - the
 variable's `timerange` must be set explicitly (e.g. `timerange: 1990/2014`); it
 defines the years that are requested from the CDS.
@@ -239,6 +247,11 @@ one that is staged with
 - **On-the-fly download.** With `download_missing_data=True`, missing references
   are fetched (ERA5 and other CDS data via `cdsapi`, ESGF data via
   `intake-esgf`). `cdsapi` needs a `~/.cdsapirc` with your CDS API key.
+- **Local raw data.** Set `CLIMATEEVAL_RAWOBS_DIR` to a directory with raw data in
+  the layout of ESMValTool (`Tier<n>/<name>/`), and data sources with an
+  ESMValTool CMORizer format the data found there instead of downloading them.
+  This also makes data sets available that need a manual download (e.g.
+  `NSIDCG02202SH`). On Levante, use `/work/bd0854/DATA/ESMValTool2/RAWOBS`.
 - **Direct paths.** A few sources read raw files directly (see the environment
   variables below).
 - **Your own CMOR-compliant files.** `LocalCMORDataSource` serves a directory
@@ -352,6 +365,8 @@ Read by the library:
 | `CLIMATEEVAL_COORDINATES_FILE` | `_variable.py` | Override the packaged `coordinates.yml`. |
 | `CLIMATEEVAL_ORAS5_RAW_DIR` | `climateeval.data.ORAS5` | Directory of raw ORAS5 NEMO files. |
 | `CLIMATEEVAL_ORAS5_GRID_DIR` | `climateeval.data.ORAS5` | Directory of ORAS5 grid files. |
+| `CLIMATEEVAL_ERA5_POOL_DIR` | `climateeval.data.ERA5Daily` | Root of the ERA5 pool of DKRZ (default: `/pool/data/ERA5/E5`). |
+| `CLIMATEEVAL_RAWOBS_DIR` | ESMValTool CMORizer data sources | Raw data in the layout of ESMValTool, formatted instead of downloading them. |
 | `CLIMATEEVAL_RAPID_FILE` | `climateeval.data.RAPID` | Path to the CMORized RAPID `amoc` file. |
 | `CLIMATEEVAL_RAPID_MSFTMZ_FILE` | `climateeval.data.RAPID` | Path to the CMORized RAPID `msftmz` (overturning streamfunction) file. |
 | `CLIMATEEVAL_RAPID_HFBASIN_FILE` | `climateeval.data.RAPID` | Path to the CMORized RAPID `hfbasin` (heat transport) file. |

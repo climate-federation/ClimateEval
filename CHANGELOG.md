@@ -66,6 +66,8 @@ This will be the first release. It contains everything developed since April
 - Locally staged observations for AMIP-style comparisons, further CMIP6 AMIP
   and RFMIP experiments, ERA5 shortwave fluxes and sea-level pressure, and the
   published cloud radiative effect of CERES-EBAF (#76).
+- Daily ERA5 precipitation from the ERA5 pool of DKRZ, and local raw data for data
+  sources with an ESMValTool CMORizer (`CLIMATEEVAL_RAWOBS_DIR`).
 
 ### Report
 
@@ -96,7 +98,9 @@ This will be the first release. It contains everything developed since April
   pressures, which changed the slope by a factor of about 4. Model and
   observations are now compared over the same months and pressure levels, by
   default for 1983-2014 (#71).
+- `PrecipitationStatistics` rejected daily data with a time in hours, such as ERA5.
 
 ### Packaging
 
 - Container image for Docker and Apptainer.
+- ESMValCore 2.15 or later is required; it derives the ocean heat content.

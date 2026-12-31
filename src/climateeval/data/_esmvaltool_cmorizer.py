@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import os
 import re
 import shutil
 import tempfile
@@ -39,7 +40,16 @@ def _frequency_of_mip(mip: str) -> str | None:
 
 
 class ESMValToolCMORizerDataSource(DataSource):
-    """Manage ESMValTool CMORizer data source."""
+    """Manage ESMValTool CMORizer data source.
+
+    If the environment variable ``CLIMATEEVAL_RAWOBS_DIR`` points to a directory
+    with raw data in the layout of ESMValTool (``Tier<n>/<name>/``), data sets
+    found there are formatted directly instead of being downloaded. This is also
+    the way to use data sets that ESMValTool cannot download.
+
+    """
+
+    _RAW_DATA_ENV: ClassVar[str] = "CLIMATEEVAL_RAWOBS_DIR"
 
     _file_prefix_pattern: ClassVar[str] = "*"
     """Prefix to only select specific files."""
@@ -80,6 +90,15 @@ class ESMValToolCMORizerDataSource(DataSource):
         data_root_dir = Path(data_root_dir)
 
         self._check_supported_variables(variable)
+
+        raw_data_dir = self._get_raw_data_dir()
+        if raw_data_dir is not None:
+            logger.debug(f"Using raw data of {self.id} in {raw_data_dir}")
+            return self._esmvaltool_cmorizer_format(
+                data_root_dir,
+                variable,
+                download_dir=raw_data_dir,
+            )
 
         # Raw downloaded data by ESMValTool will be stored in temporary
         # directory. Our "raw" data will be the formatted data by ESMValTool.
@@ -127,6 +146,13 @@ class ESMValToolCMORizerDataSource(DataSource):
         cubes = load_cubes(paths)
         self._rename_cmorizer_variables(cubes)
         return get_prepared_cube(cubes, variable)
+
+    def _get_raw_data_dir(self) -> Path | None:
+        """Get the root of the local raw data if it contains this data set."""
+        root = os.environ.get(self._RAW_DATA_ENV)
+        if not root or not (Path(root) / f"Tier{self._tier}" / self.name).is_dir():
+            return None
+        return Path(root)
 
     def _rename_cmorizer_variables_in_file(self, path: Path) -> None:
         """Rename variables written under another name by the CMORizer."""

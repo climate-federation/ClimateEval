@@ -83,8 +83,8 @@ pre-commit = "*"
 ruff = "*"
 
 [tool.pixi.feature.esmvaltool.dependencies]
-esmvalcore = ">=2.14.0"
-esmvaltool-python = ">=2.14.0"
+esmvalcore = ">=2.15.0"
+esmvaltool-python = ">=2.15.0"
 
 # Ensure that all ESMValTool dependencies are installed from conda-forge, not
 # PyPI

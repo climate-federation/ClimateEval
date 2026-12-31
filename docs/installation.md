@@ -7,7 +7,7 @@
   project and its dependencies come from `conda-forge`. Supported platforms:
   `linux-64` and `osx-arm64`.
 - A fair amount of memory and disk: ClimateEval builds on **ESMValTool /
-  ESMValCore ≥ 2.14**, which pulls in the full geoscience stack (Iris, ESMPy,
+  ESMValCore ≥ 2.15**, which pulls in the full geoscience stack (Iris, ESMPy,
   Cartopy, …). Preprocessing regrids and masks data on the fly.
 
 Key runtime dependencies (installed automatically by Pixi):

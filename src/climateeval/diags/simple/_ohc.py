@@ -2,10 +2,8 @@
 
 Note
 ----
-The ``phcint`` (integrated ocean heat content) variable is derived by
-ESMValCore. The derivation script is only available on the ESMValCore
-``expand_icon_xpp_ocean`` branch, so the installed ESMValCore must include it
-(``esmvalcore/preprocessor/_derive/phcint.py``).
+The ``phcint`` (integrated ocean heat content) variable is derived from the
+potential temperature ``thetao`` by ESMValCore (version 2.15 or later).
 """
 
 from __future__ import annotations

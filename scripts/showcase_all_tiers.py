@@ -35,8 +35,10 @@ from climateeval.data import DataSourceInformation
 from climateeval.suites import Suite
 
 ARCHIVE = Path("/work/ik1017/CMIP6/data/CMIP6")
-#: Directories with staged references; the first one with a variable is used.
+#: Directories with staged references; the first one with a variable is used. Set
+#: CLIMATEEVAL_DATA_ROOT to add your own, e.g. made by `examples/ocean/stage_obs_refs.sh`.
 REFERENCES = (
+    *map(Path, filter(None, [os.environ.get("CLIMATEEVAL_DATA_ROOT")])),
     Path("/work/bb1596/b384036/climateval_obs"),
     Path("/work/bd1179/b309141/climateeval_input"),
 )

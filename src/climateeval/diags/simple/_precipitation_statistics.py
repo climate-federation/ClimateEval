@@ -56,6 +56,7 @@ No metrics against the reference are computed.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import TYPE_CHECKING, ClassVar
 
 import ibis
@@ -182,7 +183,8 @@ class PrecipitationStatistics(SimpleDiagnostic):
         months = np.array([d.month for d in dates])
         if (
             time.points.size > 1
-            and np.median(np.diff(time.points)) > _DAILY_SPACING_MAX
+            # The dates do not depend on the units of the time (days, hours, ...)
+            and np.median(np.diff(dates)) > timedelta(days=_DAILY_SPACING_MAX)
         ):
             msg = "PrecipitationStatistics needs daily data"
             raise ValueError(msg)
